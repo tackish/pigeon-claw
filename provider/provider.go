@@ -18,6 +18,10 @@ var ErrRunFailed = errors.New("provider run failed")
 // starting a new native session — every other error keeps the session.
 var ErrSessionNotFound = errors.New("agent session not found")
 
+// ErrSessionBusy means another program (the agent's app, an editor, a
+// terminal) has the session open for writing, so it can't be resumed now.
+var ErrSessionBusy = errors.New("agent session is open in another program")
+
 type Role string
 
 const (

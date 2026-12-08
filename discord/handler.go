@@ -378,7 +378,13 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	// Error case: send error message with 🔄 for retry
 	if result.Error {
 		s.MessageReactionAdd(m.ChannelID, m.ID, "❌")
-		errMsg, _ := s.ChannelMessageSend(m.ChannelID, h.msgs.AllProvidersFailed)
+		text := h.msgs.AllProvidersFailed
+		if a := result.BusySession; a != "" {
+			text = fmt.Sprintf("⚠️ 이 채널의 %s 세션이 다른 프로그램(%s 앱·VS Code·터미널 등)에서 열려 있어 이어갈 수 없습니다. "+
+				"거기서 그 대화를 닫고 🔄 를 누르거나, `!session %s`로 다른 세션을 고르세요.",
+				agentLabel(a), agentLabel(a), strings.TrimSuffix(a, "-cli"))
+		}
+		errMsg, _ := s.ChannelMessageSend(m.ChannelID, text)
 		if errMsg != nil {
 			s.MessageReactionAdd(m.ChannelID, errMsg.ID, "🔄")
 			h.retryMessages.Store(errMsg.ID, &retryInfo{

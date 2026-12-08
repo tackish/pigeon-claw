@@ -397,3 +397,27 @@ func TestResumedSessionIsToldTheNewFolder(t *testing.T) {
 		t.Fatalf("told once; next turn should be untouched: %q", got)
 	}
 }
+
+// A session another program holds open is not the agent failing: the
+// request stops and says so, instead of quietly going to another agent.
+func TestBusySessionDoesNotFailOver(t *testing.T) {
+	claude := newFakeAgent("claude-cli")
+	codex := newFakeAgent("codex-cli")
+	r, store := newTestRouter(t, claude, codex)
+	r.failover = []string{"claude-cli", "codex-cli"}
+	switchTo(store.GetOrCreate("ch"), "codex-cli")
+	handle(r, "ch", "first")
+
+	codex.failNext = provider.ErrSessionBusy
+	before := claude.calls()
+	res := handle(r, "ch", "second")
+	if !res.Error || res.BusySession != "codex-cli" {
+		t.Fatalf("want a busy-session error for codex, got %+v", res)
+	}
+	if claude.calls() != before {
+		t.Fatal("must not fail over to claude when codex's session is open elsewhere")
+	}
+	if n, ok := store.GetOrCreate("ch").NativeSession("codex-cli"); !ok || n.ID == "" {
+		t.Fatal("the busy session must be kept for the retry")
+	}
+}

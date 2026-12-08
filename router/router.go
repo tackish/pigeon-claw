@@ -41,7 +41,10 @@ type HandleResult struct {
 	// NeedsSession names the failover agent the request stopped at: the
 	// channel hasn't chosen its session yet, and the user is asked first.
 	NeedsSession string
-	Error        bool
+	// BusySession names the agent whose session another program has open;
+	// the request stops there rather than quietly going to another agent.
+	BusySession string
+	Error       bool
 }
 
 // DebugInfo holds diagnostic info for the !status command.
@@ -137,6 +140,11 @@ func (r *Router) HandleWithAttachments(ctx context.Context, channelID, content s
 			if ctx.Err() != nil {
 				// Cancelled by the user: don't hand the request on.
 				break
+			}
+			if errors.Is(err, provider.ErrSessionBusy) {
+				// Not the agent failing: the user has the session open
+				// elsewhere. Say so instead of answering from another agent.
+				return &HandleResult{Error: true, BusySession: p.Name()}
 			}
 			continue
 		}

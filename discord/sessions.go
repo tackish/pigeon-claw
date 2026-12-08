@@ -81,6 +81,9 @@ func (h *Handler) sendSessionPicker(s *discordgo.Session, channelID, agentArg st
 	}
 
 	current := h.router.GetSessions().GetOrCreate(channelID).NativeSessions()
+	// A menu may preselect one option: the session the channel's own agent
+	// runs. Other agents' sessions here are only labelled.
+	inUse := h.router.AgentFor(channelID)
 	options := make([]discordgo.SelectMenuOption, 0, len(sessions))
 	for _, o := range sessions {
 		value := o.agent + "|" + o.info.ID
@@ -89,8 +92,8 @@ func (h *Handler) sendSessionPicker(s *discordgo.Session, channelID, agentArg st
 		desc := relativeTime(o.info.Updated) + " · " + shortPath(o.info.Cwd)
 		here := false
 		if n, ok := current[o.agent]; ok && n.ID == o.info.ID {
-			desc = "이 채널에서 사용 중 · " + desc
-			here = true
+			desc = "이 채널의 " + shortAgentLabel(o.agent) + " 세션 · " + desc
+			here = o.agent == inUse
 		} else if others := h.router.GetSessions().ChannelsUsing(o.agent, o.info.ID); len(others) > 0 {
 			desc = "다른 채널에서 사용 중 · " + desc
 		}

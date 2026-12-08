@@ -85,6 +85,9 @@ func (c *CodexCLI) SendWithSession(ctx context.Context, req SessionRequest) (*Re
 	}
 	stderr, waitErr := runJSONLines(ctx, cmd, message, p.handle)
 
+	if strings.Contains(stderr, "already has an active writer") {
+		return nil, fmt.Errorf("%w: %s", ErrSessionBusy, firstLine(stderr))
+	}
 	if strings.Contains(stderr, "no rollout found") || strings.Contains(p.fatal, "no rollout found") {
 		return nil, fmt.Errorf("%w: %s", ErrSessionNotFound, firstLine(stderr))
 	}
