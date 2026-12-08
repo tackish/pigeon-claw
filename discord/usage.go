@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/tackish/pigeon-claw/config"
 	"github.com/tackish/pigeon-claw/provider"
 	"github.com/tackish/pigeon-claw/router"
 )
@@ -34,10 +35,14 @@ const (
 // switchButtonPrefix marks a "switch agent" button: "switch:codex-cli".
 const switchButtonPrefix = "switch:"
 
+// usageWarnOffID is the warning's "don't ask again" button.
+const usageWarnOffID = "usagewarn:off"
+
 // usageTracker keeps the latest subscription usage of each agent. It feeds
 // the bot's Discord status and every reply's footer.
 type usageTracker struct {
 	mu       sync.Mutex
+	warnOff  bool // the user turned the warnings off ("다시 묻지 않기")
 	byAgent  map[string]agentUsage
 	warned   map[string]float64 // warning step last shown per agent
 	inflight map[string]bool
@@ -277,7 +282,7 @@ func (h *Handler) refreshUsage(s *discordgo.Session, agent string) {
 //
 //	✅ 완료 | 2m5s | 1.5k tokens
 //	🤖 Claude Code · claude-opus-5-5[1m]
-//	📁 ~/work/a · 세션 322b8c1d
+//	🧵 세션 322b8c1d · 📁 ~/work/a
 //	🔧 Bash ×5
 //	📊 Claude 7d 84% ⚠️ · Codex 30d 25%
 //
@@ -308,11 +313,12 @@ func (h *Handler) sendSummary(s *discordgo.Session, channelID string, result *ro
 	text := "-# " + strings.Join(lines, "\n-# ")
 
 	var rows []discordgo.MessageComponent
-	if step := h.usage.crossedStep(result.Provider); step > 0 {
+	if step := h.usage.crossedStep(result.Provider); step > 0 && !h.usageWarningsOff() {
 		limits, _ := h.usage.get(result.Provider)
 		text += fmt.Sprintf("\n⚠️ **%s 사용량 %.0f%% 넘음** — %s", agentLabel(result.Provider), step, formatLimitsLong(limits))
+		var buttons []discordgo.MessageComponent
 		if alt := h.alternativeAgent(result.Provider); alt != "" {
-			rows = append(rows, discordgo.ActionsRow{Components: []discordgo.MessageComponent{
+			buttons = append(buttons,
 				discordgo.Button{
 					Label:    agentLabel(alt) + "로 인계",
 					Style:    discordgo.PrimaryButton,
@@ -322,9 +328,14 @@ func (h *Handler) sendSummary(s *discordgo.Session, channelID string, result *ro
 					Label:    agentLabel(alt) + "로 전환만",
 					Style:    discordgo.SecondaryButton,
 					CustomID: switchButtonPrefix + alt,
-				},
-			}})
+				})
 		}
+		buttons = append(buttons, discordgo.Button{
+			Label:    "다시 묻지 않기",
+			Style:    discordgo.SecondaryButton,
+			CustomID: usageWarnOffID,
+		})
+		rows = append(rows, discordgo.ActionsRow{Components: buttons})
 	}
 
 	if _, err := s.ChannelMessageSendComplex(channelID, &discordgo.MessageSend{
@@ -357,18 +368,17 @@ func (h *Handler) whoLine(channelID string, result *router.HandleResult) string 
 	return line
 }
 
-// whereLine names where an agent ran: the channel's folder and the agent's
-// session in it. API providers have neither.
+// whereLine names the agent's session and the folder it ran in — the
+// session's own, recorded in its file. API providers have neither.
 func (h *Handler) whereLine(channelID, agent string) string {
 	if !h.isAgentName(agent) {
 		return ""
 	}
-	sess := h.router.GetSessions().GetOrCreate(channelID)
-	line := "📁 " + shortPath(sess.GetDir())
-	if n, ok := sess.NativeSession(agent); ok {
-		line += " · 세션 " + truncate(n.ID, 9)
+	n, ok := h.router.GetSessions().GetOrCreate(channelID).NativeSession(agent)
+	if !ok {
+		return ""
 	}
-	return line
+	return "🧵 세션 " + truncate(n.ID, 9) + " · 📁 " + shortPath(h.router.SessionDir(channelID, agent))
 }
 
 func (h *Handler) isAgentName(name string) bool {
@@ -381,18 +391,65 @@ func (h *Handler) isAgentName(name string) bool {
 }
 
 // alternativeAgent picks the agent (other than current) with the most
-// usage left, preferring ones whose usage is known to be low.
+// usage left. An agent whose usage is known beats one that reports none
+// — unknown is not the same as unused.
 func (h *Handler) alternativeAgent(current string) string {
-	best, bestPeak := "", 101.0
+	best, bestPeak, unknown := "", 101.0, ""
 	for _, p := range h.router.GetProviders() {
 		if p.Name() == current || !isAgent(p) {
+			continue
+		}
+		if limits, _ := h.usage.get(p.Name()); len(limits) == 0 {
+			if unknown == "" {
+				unknown = p.Name()
+			}
 			continue
 		}
 		if peak := h.usage.peak(p.Name()); peak < bestPeak && peak < limitWarnPercent {
 			best, bestPeak = p.Name(), peak
 		}
 	}
+	if best == "" {
+		return unknown
+	}
 	return best
+}
+
+// SetUsageWarnings turns the usage warnings on or off for this run.
+func (h *Handler) SetUsageWarnings(on bool) {
+	h.usage.mu.Lock()
+	h.usage.warnOff = !on
+	h.usage.mu.Unlock()
+}
+
+func (h *Handler) usageWarningsOff() bool {
+	h.usage.mu.Lock()
+	defer h.usage.mu.Unlock()
+	return h.usage.warnOff
+}
+
+// setUsageWarnings turns the warnings on or off and saves that in the
+// config, so a restart keeps it. Returns the reply for the user.
+func (h *Handler) setUsageWarnings(on bool) string {
+	h.SetUsageWarnings(on)
+	value, text := "off", "사용량 경고를 껐습니다. 사용량은 계속 상태와 응답 아래에 표시됩니다. 다시 켜려면 `!usage warn on`"
+	if on {
+		value, text = "on", "사용량 경고를 켰습니다. 80·90·95%를 넘을 때 한 번씩 알려드립니다. 끄려면 `!usage warn off`"
+	}
+	if err := config.SetValue(config.Path(), config.UsageWarningsKey, value); err != nil {
+		slog.Warn("failed to save usage warning setting", "error", err)
+		text += "\n-# ⚠️ 설정 파일에는 저장하지 못해 재시작하면 원래대로 돌아갑니다: " + err.Error()
+	}
+	return text
+}
+
+// handleUsageWarnOff applies the warning's "don't ask again" button.
+func (h *Handler) handleUsageWarnOff(s *discordgo.Session, i *discordgo.InteractionCreate) bool {
+	if i.MessageComponentData().CustomID != usageWarnOffID {
+		return false
+	}
+	h.respondToComponent(s, i, h.setUsageWarnings(false))
+	return true
 }
 
 // handleSwitchButton applies a "switch agent" button. Returns false when

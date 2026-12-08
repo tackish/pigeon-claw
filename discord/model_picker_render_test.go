@@ -69,7 +69,7 @@ func TestFooterSeparatesModelFromFolderAndSession(t *testing.T) {
 	h := NewHandler(r, nil, nil, "")
 	sess := store.GetOrCreate("c1")
 	sess.SetAgentModel("claude-cli", "claude-opus-5-5[1m]", true)
-	sess.SetDir("/work/a")
+	sess.SetLastDir("/work/a")
 	sess.SetNativeSession("claude-cli", "11111111-2222", 0)
 
 	// The CLI reports the base name; the footer shows what the channel set.
@@ -82,10 +82,31 @@ func TestFooterSeparatesModelFromFolderAndSession(t *testing.T) {
 		t.Errorf("who line: %q", who)
 	}
 	where := h.whereLine("c1", "claude-cli")
-	if where != "📁 /work/a · 세션 11111111…" {
+	if where != "🧵 세션 11111111… · 📁 /work/a" {
 		t.Errorf("where line: %q", where)
 	}
 	if strings.Contains(where, "claude-opus") || strings.Contains(who, "/work") {
 		t.Error("model and folder must stay on their own lines")
+	}
+}
+
+func TestAlternativePrefersKnownUsage(t *testing.T) {
+	store := session.NewStore(50, t.TempDir())
+	r := router.New([]provider.Provider{stubAgent{"claude-cli"}, stubAgent{"codex-cli"}, stubAgent{"gemini-cli"}},
+		[]string{"claude-cli"}, store, prompt.NewBuilder("", ""), executor.New(time.Second, 1000), 5, 0)
+	h := NewHandler(r, nil, nil, "")
+	h.usage.record("claude-cli", []provider.RateLimit{{Window: "7d", UsedPercent: 84}}, true)
+
+	// Nothing known about the others: either is a guess, but offer one.
+	if alt := h.alternativeAgent("claude-cli"); alt == "" {
+		t.Fatal("no alternative offered")
+	}
+	h.usage.record("codex-cli", []provider.RateLimit{{Window: "30d", UsedPercent: 25}}, true)
+	if alt := h.alternativeAgent("claude-cli"); alt != "codex-cli" {
+		t.Fatalf("Codex at 25%% should beat Gemini with no usage reported, got %q", alt)
+	}
+	h.usage.record("codex-cli", []provider.RateLimit{{Window: "30d", UsedPercent: 95}}, true)
+	if alt := h.alternativeAgent("claude-cli"); alt != "gemini-cli" {
+		t.Fatalf("Codex is nearly out too; fall back to the unknown one, got %q", alt)
 	}
 }

@@ -25,13 +25,13 @@ var langs = map[string]Messages{
 			"| `!update` | 최신 릴리스로 업데이트 후 재시작 |\n" +
 			"| `!status` | provider·모델, 처리/대기 현황, 마지막 에러 |\n" +
 			"| `!usage` | 에이전트별 사용량 지금 다시 읽기 (평소엔 봇 상태·응답 아래에 표시) |\n" +
+			"| `!usage warn on/off` | 80·90·95% 사용량 경고 켜기/끄기 |\n" +
 			"| `!model` | 이 채널의 에이전트·모델 선택 (대화는 이어짐) |\n" +
 			"| `!claude` `!codex` `!gemini` `[모델]` | 이 채널을 해당 에이전트(와 모델)로 전환 (대화는 넘기지 않음) |\n" +
 			"| `!handoff [모델]` | 지금 에이전트가 인계 노트를 써서 그 모델로 넘김 (모델 없이 쓰면 목록) |\n" +
 			"| `!session [에이전트]` | 기존 세션을 골라 그대로 이어가기 (다른 에이전트를 지정하면 그 칸만 지정) |\n" +
 			"| `!channels` | 이 봇이 응답하는 채널 목록 |\n" +
-			"| `!channel add <채널> [mention]` | 이 봇이 응답할 채널 추가 (`remove`로 제거, 재시작 불필요) |\n" +
-			"| `!dir [경로]` | 이 채널의 작업 폴더 보기/지정 (모든 에이전트가 여기서 실행) |\n",
+			"| `!channel add <채널> [mention]` | 이 봇이 응답할 채널 추가 (`remove`로 제거, 재시작 불필요) |\n",
 	},
 	"japanese": {
 		SessionReset:       "セッションがリセットされました。",
@@ -49,8 +49,7 @@ var langs = map[string]Messages{
 			"| `!claude` `!codex` `!gemini` | このチャンネルのエージェントを切り替え |\n" +
 			"| `!handoff [model]` | 引き継ぎノート付きでそのモデルへ切り替え |\n" +
 			"| `!channel add <channel>` | 応答するチャンネルを追加 (再起動不要) |\n" +
-			"| `!session` | このマシンの既存セッションを選んで継続 |\n" +
-			"| `!dir [パス]` | 作業フォルダの表示/設定 |\n",
+			"| `!session` | このマシンの既存セッションを選んで継続 |\n",
 	},
 	"chinese": {
 		SessionReset:       "会话已重置。",
@@ -68,8 +67,7 @@ var langs = map[string]Messages{
 			"| `!claude` `!codex` `!gemini` | 切换此频道的代理 |\n" +
 			"| `!handoff [model]` | 附交接说明切换到该模型 |\n" +
 			"| `!channel add <channel>` | 添加响应频道 (无需重启) |\n" +
-			"| `!session` | 选择本机已有会话并继续 |\n" +
-			"| `!dir [路径]` | 查看/设置工作目录 |\n",
+			"| `!session` | 选择本机已有会话并继续 |\n",
 	},
 	"": defaultMessages,
 }
@@ -91,7 +89,6 @@ var defaultMessages = Messages{
 		"| `!claude` `!codex` `!gemini` `[model]` | Switch this channel to that agent (and model); no context carried |\n" +
 		"| `!handoff [model]` | Hand over to that model with a note from the current agent (no model: pick from a menu) |\n" +
 		"| `!session` | Continue one of this machine's Claude/Codex sessions here |\n" +
-		"| `!dir [path]` | Show or set the folder this channel's agents work in |\n" +
 		"| `!channels` | List the channels this bot answers in |\n" +
 		"| `!channel add <channel> [mention]` | Answer in another channel too (`remove` to drop; no restart) |\n",
 }

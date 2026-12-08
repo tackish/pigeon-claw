@@ -42,13 +42,27 @@ func ReadChannels(path string) (allowed, mention []string, err error) {
 // keeping every other line as it is. A commented-out key ("# KEY=") is
 // filled in where it stands; a missing one is appended.
 func SetChannels(path string, allowed, mention []string) error {
+	return setValues(path, map[string]string{
+		allowedKey: strings.Join(allowed, ","),
+		mentionKey: strings.Join(mention, ","),
+	}, []string{allowedKey, mentionKey})
+}
+
+// SetValue writes KEY=value into the config file at path, keeping every
+// other line as it is.
+func SetValue(path, key, value string) error {
+	return setValues(path, map[string]string{key: value}, []string{key})
+}
+
+func setValues(path string, values map[string]string, order []string) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
 	lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-	lines = setKey(lines, allowedKey, strings.Join(allowed, ","))
-	lines = setKey(lines, mentionKey, strings.Join(mention, ","))
+	for _, k := range order {
+		lines = setKey(lines, k, values[k])
+	}
 
 	mode := os.FileMode(0600)
 	if st, err := os.Stat(path); err == nil {

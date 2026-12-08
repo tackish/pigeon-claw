@@ -45,3 +45,18 @@ func TestSetChannelsAppendsMissingKeys(t *testing.T) {
 		t.Fatalf("file:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+func TestSetValueReplacesOrAppends(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	os.WriteFile(path, []byte("DISCORD_TOKEN=x\n# USAGE_WARNINGS=on\n"), 0600)
+	if err := SetValue(path, UsageWarningsKey, "off"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetValue(path, "LOG_LEVEL", "debug"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(path)
+	if want := "DISCORD_TOKEN=x\nUSAGE_WARNINGS=off\nLOG_LEVEL=debug\n"; string(got) != want {
+		t.Fatalf("file:\n%s\nwant:\n%s", got, want)
+	}
+}

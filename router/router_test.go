@@ -303,7 +303,7 @@ func TestAttachedSessionAndFolderCarryAcrossAgents(t *testing.T) {
 	claude.known["users-own-session"] = true
 	sess := store.GetOrCreate("ch")
 
-	sess.AttachSession("claude-cli", "users-own-session", "/work/a", true)
+	sess.AttachSession("claude-cli", "users-own-session", "/work/a")
 	if sess.GetAgent() != "" {
 		t.Fatal("attaching fills the slot; switching is the caller's choice")
 	}
@@ -368,33 +368,46 @@ func TestFailoverWaitsForASessionChoice(t *testing.T) {
 	}
 }
 
-// A resumed session is told where it now runs when the channel's folder
-// changed since its last turn — once, not every turn.
-func TestResumedSessionIsToldTheNewFolder(t *testing.T) {
-	claude := newFakeAgent("claude-cli")
-	r, store := newTestRouter(t, claude)
-	sess := store.GetOrCreate("ch")
-	sess.SetDir("/work/a")
+// locatingAgent reads a session's folder from its own file, like the real
+// CLIs do.
+type locatingAgent struct {
+	*fakeAgent
+	dirs map[string]string
+}
 
+func (a locatingAgent) SessionDir(id string) string { return a.dirs[id] }
+
+// pigeon-claw never picks a folder: a resumed session runs where its own
+// file says it was started; a new one starts where the channel last ran.
+func TestSessionsRunInTheirOwnFolder(t *testing.T) {
+	claude := locatingAgent{newFakeAgent("claude-cli"), map[string]string{"users-own": "/repo/a"}}
+	codex := newFakeAgent("codex-cli")
+	store := session.NewStore(50, t.TempDir())
+	r := New([]provider.Provider{claude, codex}, []string{"claude-cli"}, store,
+		prompt.NewBuilder("", ""), executor.New(time.Second, 1000), 5, 0)
+	claude.known["users-own"] = true
+	sess := store.GetOrCreate("ch")
+
+	// Recorded as having run in /repo/b — what an older pigeon-claw did
+	// when it moved a channel's folder. The session's own folder wins, and
+	// the agent is told once.
+	sess.AttachSession("claude-cli", "users-own", "/repo/b")
 	handle(r, "ch", "first")
-	if strings.Contains(claude.last().Message, "pigeon-claw-context") {
-		t.Fatal("a new session starts in the folder; nothing to tell it")
+	got := claude.last()
+	if got.Dir != "/repo/a" || !strings.Contains(got.Message, "Working folder for this turn: /repo/a") ||
+		!strings.Contains(got.Message, "/repo/b") {
+		t.Fatalf("session should run in its own folder and be told it moved, got %+v", got)
 	}
 	handle(r, "ch", "second")
-	if got := claude.last().Message; got != "second" {
-		t.Fatalf("same folder, message should be untouched: %q", got)
+	if got := claude.last(); got.Dir != "/repo/a" || got.Message != "second" {
+		t.Fatalf("told once; then untouched in its own folder, got %+v", got)
 	}
 
-	sess.SetDir("/work/b")
-	handle(r, "ch", "third")
-	got := claude.last()
-	if got.Dir != "/work/b" || !strings.Contains(got.Message, "Working folder for this turn: /work/b") ||
-		!strings.Contains(got.Message, "/work/a") || !strings.HasSuffix(got.Message, "third") {
-		t.Fatalf("session should be told it moved from a to b, got %+v", got)
-	}
-	handle(r, "ch", "fourth")
-	if got := claude.last().Message; got != "fourth" {
-		t.Fatalf("told once; next turn should be untouched: %q", got)
+	// A new Codex session takes over on the same repo.
+	switchTo(sess, "codex-cli")
+	handle(r, "ch", "on codex")
+	if got := codex.last(); got.Dir != "/repo/a" || strings.Contains(got.Message, "pigeon-claw-context") {
+		t.Fatalf("new session should start where the channel last ran, got %+v", got)
 	}
 }
 

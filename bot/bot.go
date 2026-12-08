@@ -44,6 +44,7 @@ func New(cfg *config.Config) (*Bot, error) {
 	exec := executor.New(cfg.ExecTimeout, cfg.MaxToolOutput)
 	rtr := router.New(providers, failover, store, promptBuilder, exec, cfg.MaxToolIterations, cfg.RequestTimeout)
 	handler := discord.NewHandler(rtr, cfg.AllowedChannels, cfg.MentionChannels, cfg.ResponseLanguage)
+	handler.SetUsageWarnings(cfg.UsageWarnings)
 
 	dg.AddHandler(handler.OnMessageCreate)
 	dg.AddHandler(handler.OnReactionAdd)

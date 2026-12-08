@@ -50,10 +50,17 @@ type Config struct {
 	MaxToolOutput      int
 	SessionDir         string
 	LogLevel           string
-	AllowedChannels    []string
-	MentionChannels    []string
-	ResponseLanguage   string
+	// UsageWarnings: a reply warns, with handoff buttons, when an agent's
+	// usage crosses 80/90/95%. USAGE_WARNINGS=off turns that off; usage
+	// is still shown.
+	UsageWarnings    bool
+	AllowedChannels  []string
+	MentionChannels  []string
+	ResponseLanguage string
 }
+
+// UsageWarningsKey is the config key behind Config.UsageWarnings.
+const UsageWarningsKey = "USAGE_WARNINGS"
 
 var (
 	current *Config
@@ -82,6 +89,7 @@ func Load() (*Config, error) {
 		SystemPrompt:      loadSystemPrompt(),
 		LogLevel:          envOrDefault("LOG_LEVEL", "info"),
 		ResponseLanguage:  os.Getenv("RESPONSE_LANGUAGE"),
+		UsageWarnings:     !strings.EqualFold(strings.TrimSpace(os.Getenv(UsageWarningsKey)), "off"),
 	}
 
 	if cfg.DiscordToken == "" {

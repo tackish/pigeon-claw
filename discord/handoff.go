@@ -97,9 +97,9 @@ func (h *Handler) needsSessionChoice(channelID, agent string) bool {
 }
 
 // sessionChoice builds the "existing or new session?" question for agent.
-// Sessions from the channel's working folder come first.
+// Sessions from the folder the channel works in now come first.
 func (h *Handler) sessionChoice(channelID, mode, agent, spec string) *discordgo.MessageSend {
-	dir := h.router.GetSessions().GetOrCreate(channelID).GetDir()
+	dir := h.router.GetSessions().GetOrCreate(channelID).GetLastDir()
 	var sessions []offeredSession
 	for _, o := range h.listAgentSessions(60) {
 		if o.agent == agent {
@@ -114,7 +114,7 @@ func (h *Handler) sessionChoice(channelID, mode, agent, spec string) *discordgo.
 	options := []discordgo.SelectMenuOption{{
 		Label:       "새 세션으로 시작",
 		Value:       newSessionValue,
-		Description: "이 채널 폴더(" + shortPath(dir) + ")에서 새로 시작",
+		Description: "지금 작업하던 폴더(" + shortPath(dir) + ")에서 새로 시작",
 	}}
 	for _, o := range sessions {
 		if len(options) >= maxMenuOptions {
@@ -540,7 +540,7 @@ func (h *Handler) handleTargetSelect(s *discordgo.Session, i *discordgo.Interact
 		if v, ok := h.offered.Load(agent + "|" + id); ok {
 			info = v.(offeredSession).info
 		}
-		moved = h.attachSession(channelID, agent, id, info.Cwd, false)
+		moved = h.attachSession(channelID, agent, id, info.Cwd)
 		picked = "세션 `" + truncate(orDefault(info.Title, id), 60) + "`"
 	} else {
 		// Settles the slot, so the question isn't asked again.

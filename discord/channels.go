@@ -173,8 +173,8 @@ func (h *Handler) channelNote(s *discordgo.Session, id, here string) string {
 		}
 	}
 	if h.router != nil {
-		dir := h.router.GetSessions().GetOrCreate(id).GetDir()
-		notes = append(notes, shortAgentLabel(h.router.AgentFor(id))+" · "+shortPath(dir))
+		agent := h.router.AgentFor(id)
+		notes = append(notes, shortAgentLabel(agent)+" · "+shortPath(h.router.SessionDir(id, agent)))
 	}
 	if len(notes) == 0 {
 		return ""

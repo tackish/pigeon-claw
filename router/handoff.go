@@ -105,9 +105,37 @@ func withFolderNote(from, to, message string) string {
 	return "<pigeon-claw-context>\n" + text + "\n</pigeon-claw-context>\n\n" + message
 }
 
-// resolveDir is the folder an agent runs in for a channel folder ("" = home).
-func resolveDir(dir string) string {
-	if dir != "" {
+// SessionDir is the folder agent runs in for channelID: its session's own
+// folder, or for a new session the folder the channel last ran in.
+func (r *Router) SessionDir(channelID, agent string) string {
+	sess := r.sessions.GetOrCreate(channelID)
+	native, resume := sess.NativeSession(agent)
+	var sa provider.SessionAware
+	for _, p := range r.providers {
+		if p.Name() == agent {
+			sa, _ = p.(provider.SessionAware)
+		}
+	}
+	return sessionDir(sa, sess, native, resume)
+}
+
+// sessionDir is the folder an agent's session runs in. pigeon-claw does
+// not choose it: a resumed session runs in the folder its own file records
+// (the repo it works on), or where it last ran if that can't be read. A new
+// session starts where the channel's last turn ran — an agent taking over
+// works on the same repo — or in home.
+func sessionDir(sa provider.SessionAware, sess *session.Session, native session.Native, resume bool) string {
+	if resume {
+		if loc, ok := sa.(provider.SessionLocator); ok {
+			if dir := loc.SessionDir(native.ID); dir != "" {
+				return dir
+			}
+		}
+		if native.Dir != "" {
+			return native.Dir
+		}
+	}
+	if dir := sess.GetLastDir(); dir != "" {
 		return dir
 	}
 	home, _ := os.UserHomeDir()
@@ -174,7 +202,7 @@ func (r *Router) WriteHandoff(ctx context.Context, channelID, target string, onS
 		SystemPrompt: r.promptBuilder.BuildFor(true),
 		SessionID:    native.ID,
 		KeepPrompt:   native.Attached,
-		Dir:          sess.GetDir(),
+		Dir:          sessionDir(sa, sess, native, true),
 		Model:        sess.ModelFor(from),
 		OnStatus:     onStatus,
 		Message:      withHandoff(sess.Between(native.Synced, 0), handoffPrompt(target), false),

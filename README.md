@@ -224,11 +224,11 @@ Agent CLIs that are installed (`AGENTS=auto`, the default) show up in `!model` e
 
 **One session slot per agent per channel.** `channel_<id>.json` holds e.g. `claude-cli → <session id>`, `codex-cli → <session id>`. When a switch, handoff or failover reaches an agent whose slot is empty, pigeon-claw asks first: continue one of its existing sessions, or start a new one. Fill the slots up front with `!session claude` / `!session codex` and it never asks. Naming the agent the channel already uses is the same as plain `!session`.
 
-### Working folder and existing sessions
+### Folders and existing sessions
 
-Each channel has one working folder (`!dir`), shared by all its agents — so when Codex takes over from Claude it sees the files Claude changed.
+pigeon-claw does not choose a folder. A session already knows the repo it works on: a resumed session runs in the folder its own file records (where it was started). A new session — e.g. Codex taking over from Claude — starts in the folder the channel's last turn ran in, so it works on the same repo; with no earlier turn, in your home folder.
 
-`!session` lists recent Claude Code and Codex sessions on the bot's machine. Picking one **resumes that session itself** (`claude --resume <id>` / `codex exec resume <id>`, the same session file — nothing is copied), moves the channel into its folder, and leaves its own system prompt alone. Don't drive the same session from a terminal at the same time.
+`!session` lists recent Claude Code and Codex sessions on the bot's machine. Picking one **resumes that session itself** (`claude --resume <id>` / `codex exec resume <id>`, the same session file — nothing is copied) in its own folder, and leaves its own system prompt alone. Don't drive the same session from a terminal at the same time.
 
 ### Images and files
 
@@ -236,19 +236,19 @@ Agents get a `$PIGEON_OUTBOX` folder; anything saved there (e.g. `screencapture 
 
 ### Usage limits
 
-pigeon-claw reads every agent's subscription usage at start and every 5 minutes — `claude -p /usage` (answered locally, no model turn) and the rate limits Codex records in its session files — and after each reply. It is shown in the bot's Discord status, on the last line under every reply, in `!model`, `!status` and `!usage`. When an agent crosses 80%, 90% or 95% of a window, that reply says so once and offers buttons to hand over to — or just switch to — the agent with the most room left.
+pigeon-claw reads every agent's subscription usage at start and every 5 minutes — `claude -p /usage` (answered locally, no model turn) and the rate limits Codex records in its session files — and after each reply. It is shown in the bot's Discord status, on the last line under every reply, in `!model`, `!status` and `!usage`. When an agent crosses 80%, 90% or 95% of a window, that reply says so once and offers buttons to hand over to — or just switch to — the agent with the most room left (agents whose usage is known come first). **다시 묻지 않기** turns the warnings off for good (`USAGE_WARNINGS=off` in the config); `!usage warn on` brings them back.
 
 Every reply ends with the same footer:
 
 ```
 ✅ 완료 | 2m5s | 1.5k tokens
 🤖 Claude Code · claude-opus-5-5[1m]        ← agent and model that answered
-📁 ~/work/a · 세션 322b8c1d                  ← the channel's working folder and the agent's session
+🧵 세션 322b8c1d · 📁 ~/work/a              ← the agent's session and the folder it runs in (its own)
 🔧 Bash ×5 · Read ×3
 📊 Claude 7d 84% ⚠️ · Codex 30d 25%
 ```
 
-When a resumed session runs in a different folder than last time (after `!dir`, or a session attached from another folder), the agent is told the new working folder before that turn.
+If a session's recorded folder differs from where it last ran (older versions moved channels between folders), the agent is told its working folder once, before that turn.
 
 ## Configuration
 
@@ -261,6 +261,7 @@ Run `pigeon-claw -h` for the full list.
 | `DISCORD_TOKEN` | **Yes** | - | Discord bot token |
 | `PROVIDER_PRIORITY` | No | `claude,openai,gemini,ollama` | Comma-separated priority |
 | `ALLOWED_CHANNELS` | No | (all) | Channels that respond to all messages |
+| `USAGE_WARNINGS` | No | on | `off` stops the usage warnings under replies (usage is still shown) |
 | `MENTION_CHANNELS` | No | - | Channels that respond only to @mentions |
 | `SYSTEM_PROMPT_FILE` | No | `~/.pigeon-claw/prompt.md` | Custom prompt file path |
 | `REQUEST_TIMEOUT` | No | `30s` | Provider timeout |
@@ -288,11 +289,11 @@ Type these in any channel the bot is active in:
 | `!model <agent> [model]` | Switch this channel to an agent, optionally setting its model (`default` clears it) | `!model claude sonnet` |
 | `!claude` / `!codex` / `!gemini` `[model]` | Switch this channel to that agent (and model); no context carried | `!codex gpt-5.5` |
 | `!usage` | Re-read every agent's usage now | `!usage` |
+| `!usage warn on\|off` | Turn the 80/90/95% warnings on or off (saved in the config) | `!usage warn off` |
 | `!handoff [model]` | Hand over to that model with a note from the current agent; no model opens a menu | `!handoff gpt-5.5` |
 | `!session [agent]` | Continue one of this machine's sessions here; naming another agent only fills its slot | `!session codex` |
-| `!channels` | List the channels this bot answers in, with each one's agent and folder | `!channels` |
+| `!channels` | List the channels this bot answers in, with each one's agent and its session's folder | `!channels` |
 | `!channel add <channel> [mention]` | Answer in another channel too; `remove` drops one. Saved to the config, no restart | `!channel add 123456789012345678` |
-| `!dir [path]` | Show or set the channel's working folder (every agent runs there) | `!dir ~/work/a` |
 
 ### Examples
 

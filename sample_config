@@ -49,3 +49,6 @@ PROVIDER_PRIORITY=claude-cli,ollama
 # MAX_TOOL_ITERATIONS=30
 # MAX_TOOL_OUTPUT=4000
 # LOG_LEVEL=info
+
+# Usage warnings under replies at 80/90/95% (usage itself is always shown)
+# USAGE_WARNINGS=on

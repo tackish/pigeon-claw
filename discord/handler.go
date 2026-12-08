@@ -549,16 +549,16 @@ func (h *Handler) handleBuiltinCommand(s *discordgo.Session, m *discordgo.Messag
 		h.sendUsage(s, m.ChannelID)
 		return true
 
+	case content == "!usage warn on" || content == "!usage warn off":
+		s.ChannelMessageSend(m.ChannelID, "-# "+h.setUsageWarnings(strings.HasSuffix(content, "on")))
+		return true
+
 	case content == "!channels":
 		h.sendChannelList(s, m.ChannelID)
 		return true
 
 	case content == "!channel" || strings.HasPrefix(content, "!channel "):
 		h.handleChannel(s, m.ChannelID, strings.TrimSpace(strings.TrimPrefix(content, "!channel")))
-		return true
-
-	case content == "!dir" || strings.HasPrefix(content, "!dir "):
-		h.handleDir(s, m.ChannelID, strings.TrimSpace(strings.TrimPrefix(content, "!dir")))
 		return true
 
 	case strings.HasPrefix(content, "!model "):
@@ -781,16 +781,6 @@ var slashCommands = []*discordgo.ApplicationCommand{
 			Description: "add <channel id> [mention] | remove <channel id> — empty lists them",
 		}},
 	},
-	{
-		Name:        "dir",
-		Description: "Show or set the folder this channel's agents work in",
-		Options: []*discordgo.ApplicationCommandOption{{
-			Type:        discordgo.ApplicationCommandOptionString,
-			Name:        "path",
-			Description: "Absolute path or ~/...",
-			Required:    false,
-		}},
-	},
 }
 
 func (h *Handler) RegisterSlashCommands(s *discordgo.Session) {
@@ -839,7 +829,8 @@ func (h *Handler) OnInteraction(s *discordgo.Session, i *discordgo.InteractionCr
 	// the click unacknowledged.
 	if i.Type == discordgo.InteractionMessageComponent {
 		if !h.handleModelSelect(s, i) && !h.handleSwitchButton(s, i) && !h.handleSessionSelect(s, i) &&
-			!h.handleTargetSelect(s, i) && !h.handleHandoffButton(s, i) && !h.handleHandoffSelect(s, i) {
+			!h.handleTargetSelect(s, i) && !h.handleHandoffButton(s, i) && !h.handleHandoffSelect(s, i) &&
+			!h.handleUsageWarnOff(s, i) {
 			// An unanswered interaction shows the user a red "This
 			// interaction failed", so answer even when we don't know it.
 			slog.Warn("unhandled component interaction", "custom_id", i.MessageComponentData().CustomID)

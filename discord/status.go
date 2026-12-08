@@ -31,7 +31,6 @@ func (h *Handler) sendStatus(s *discordgo.Session, channelID string) {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "**Status** — `%s` pid %d, v%s\n", host, os.Getpid(), update.Current())
 	fmt.Fprintf(&sb, "- Channel: `%s`\n", channelID)
-	fmt.Fprintf(&sb, "- 작업 폴더: `%s`\n", shortPath(sess.GetDir()))
 	agent := h.router.AgentFor(channelID)
 	for _, p := range h.router.GetProviders() {
 		if p.Name() == agent {
@@ -49,7 +48,8 @@ func (h *Handler) sendStatus(s *discordgo.Session, channelID string) {
 		if missed := sess.LastSeq() - n.Synced; missed > 0 {
 			behind = fmt.Sprintf(" (넘겨받을 대화 %d개)", missed)
 		}
-		fmt.Fprintf(&sb, "- %s 세션: `%s`%s\n", agentLabel(p.Name()), n.ID, behind)
+		fmt.Fprintf(&sb, "- %s 세션: `%s` · 📁 `%s`%s\n", agentLabel(p.Name()), n.ID,
+			shortPath(h.router.SessionDir(channelID, p.Name())), behind)
 	}
 
 	// A queued message is answered with nothing but a 📥 reaction, so this

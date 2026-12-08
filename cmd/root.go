@@ -101,7 +101,6 @@ Discord Commands (full list: !help):
   !claude !codex !gemini Switch this channel's agent (no context carried)
   !handoff [model]       Hand over to that model with a note from the current agent
   !session [agent]       Continue one of this machine's sessions
-  !dir [path]            Show or set the channel's working folder
   !channels              List the channels the bot answers in
   !channel add <id>      Answer in another channel too (no restart)
   !status                Agent, sessions, usage, queue

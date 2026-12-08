@@ -42,8 +42,8 @@ type Native struct {
 	// started by pigeon-claw. It is the user's own session, continued
 	// as-is: pigeon-claw does not put its system prompt on it.
 	Attached bool `json:"attached,omitempty"`
-	// Dir is the folder the session last ran in ("" = not known). When the
-	// channel's folder differs, the agent is told before its next turn.
+	// Dir is the folder the session last ran in ("" = not known). If it
+	// ever runs somewhere else, the agent is told before that turn.
 	Dir string `json:"dir,omitempty"`
 }
 
@@ -67,10 +67,11 @@ type Session struct {
 	// Models holds this channel's model per agent. Absent means the
 	// agent's configured default.
 	Models map[string]string `json:"models,omitempty"`
-	// Dir is the channel's working folder: every agent runs there, so an
-	// agent taking over sees the files the previous one left. Empty means
-	// the home directory.
-	Dir string `json:"dir,omitempty"`
+	// LastDir is the folder the channel's last agent turn ran in. pigeon-
+	// claw never picks a folder: a resumed session runs where it was
+	// started. A new session starts here, so an agent taking over works on
+	// the same repo as the one before it. Empty means home.
+	LastDir string `json:"dir,omitempty"`
 	// Sessions maps agent name to its native session in this channel.
 	Sessions map[string]*Native `json:"sessions,omitempty"`
 	// Handoffs holds a handoff note per agent, written by the agent the
@@ -419,35 +420,35 @@ func (sess *Session) SetNativeSession(agent, id string, synced int) {
 	sess.save()
 }
 
-// GetDir returns the channel's working folder ("" = home).
-func (sess *Session) GetDir() string {
+// GetLastDir returns the folder the channel's last turn ran in ("" = home).
+func (sess *Session) GetLastDir() string {
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
-	return sess.Dir
+	return sess.LastDir
 }
 
-// SetDir sets the channel's working folder ("" = home).
-func (sess *Session) SetDir(dir string) {
+// SetLastDir records the folder a turn ran in.
+func (sess *Session) SetLastDir(dir string) {
 	sess.mu.Lock()
-	sess.Dir = dir
+	changed := sess.LastDir != dir
+	sess.LastDir = dir
 	sess.mu.Unlock()
-	sess.save()
+	if changed {
+		sess.save()
+	}
 }
 
 // AttachSession puts an existing agent session in agent's slot for this
-// channel and, with moveChannel, moves the channel into the session's
-// folder. It does not switch the channel's agent. The session continues from its own history:
+// channel, noting the folder it was started in. It does not switch the
+// channel's agent. The session continues from its own history:
 // the channel's log so far counts as seen, so earlier turns with other
 // agents are not replayed into it.
-func (sess *Session) AttachSession(agent, id, cwd string, moveChannel bool) {
+func (sess *Session) AttachSession(agent, id, cwd string) {
 	sess.mu.Lock()
 	if sess.Sessions == nil {
 		sess.Sessions = map[string]*Native{}
 	}
 	sess.Sessions[agent] = &Native{ID: id, Synced: sess.Seq, Attached: true, Dir: cwd}
-	if cwd != "" && moveChannel {
-		sess.Dir = cwd
-	}
 	sess.mu.Unlock()
 	sess.save()
 }

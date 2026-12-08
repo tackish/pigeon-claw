@@ -500,16 +500,16 @@ func (r *Router) runAgent(
 	// failover, the turns another agent answered. A plain switch moves the
 	// pointer up (MarkSwitched), so nothing is carried over then.
 	native, resume := sess.NativeSession(name)
-	req.Dir = sess.GetDir()
+	runDir := sessionDir(sa, sess, native, resume)
+	req.Dir = runDir
 	req.SessionID = native.ID
 	req.KeepPrompt = native.Attached
 	req.Message = withHandoff(sess.Between(native.Synced, userSeq), content, !resume)
 	note := sess.PendingHandoff(name)
 	req.Message = withHandoffNote(note, req.Message)
-	// A resumed session remembers where it ran. Say where this turn runs
-	// when that changed, so the agent doesn't guess from its history.
-	runDir := resolveDir(req.Dir)
-	if resume && native.Dir != runDir {
+	// A session that last ran somewhere else (an older pigeon-claw moved
+	// channels between folders) is told where it runs now, once.
+	if resume && native.Dir != "" && native.Dir != runDir {
 		req.Message = withFolderNote(native.Dir, runDir, req.Message)
 	}
 	outbox := r.OutboxDir(sess.ChannelID)
@@ -546,6 +546,7 @@ func (r *Router) runAgent(
 	if resp != nil && resp.SessionID != "" {
 		sess.SetNativeSession(name, resp.SessionID, userSeq)
 		sess.SetSessionDir(name, runDir)
+		sess.SetLastDir(runDir)
 		if note != "" {
 			sess.ClearHandoff(name)
 		}
