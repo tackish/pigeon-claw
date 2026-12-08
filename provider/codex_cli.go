@@ -1,0 +1,326 @@
+package provider
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+)
+
+// CodexCLI runs OpenAI's Codex CLI (`codex exec`) as an agent. Like the
+// claude-cli provider it keeps the conversation in Codex's own session
+// store and resumes it each turn with `codex exec resume <thread id>`.
+type CodexCLI struct {
+	modelSetting
+	models modelCache
+}
+
+// NewCodexCLI builds the provider. An empty model passes no -m flag, so
+// Codex runs whatever ~/.codex/config.toml selects.
+func NewCodexCLI(model string) *CodexCLI {
+	return &CodexCLI{modelSetting: newModelSetting(model)}
+}
+
+func (c *CodexCLI) Name() string         { return "codex-cli" }
+func (c *CodexCLI) SupportsImages() bool { return true }
+
+// FindCodexBin locates the codex binary.
+func FindCodexBin() string {
+	home, _ := os.UserHomeDir()
+	return findBin("codex",
+		home+"/.local/bin/codex",
+		"/opt/homebrew/bin/codex",
+		"/usr/local/bin/codex",
+	)
+}
+
+// CodexInstalled reports whether the codex CLI can be run.
+func CodexInstalled() bool { return binInstalled(FindCodexBin()) }
+
+func (c *CodexCLI) Send(ctx context.Context, systemPrompt string, messages []Message, tools []Tool) (*Response, error) {
+	return c.SendWithStatus(ctx, systemPrompt, messages, tools, nil)
+}
+
+// SendWithStatus runs a one-off session holding the whole history. Only
+// reached if the router ever treats codex as a plain provider.
+func (c *CodexCLI) SendWithStatus(ctx context.Context, systemPrompt string, messages []Message, tools []Tool, onStatus StatusCallback) (*Response, error) {
+	var sb strings.Builder
+	for _, m := range messages {
+		switch m.Role {
+		case RoleUser:
+			sb.WriteString("User: " + m.Content + "\n")
+		case RoleAssistant:
+			sb.WriteString("Assistant: " + m.Content + "\n")
+		}
+	}
+	return c.SendWithSession(ctx, SessionRequest{SystemPrompt: systemPrompt, Message: sb.String(), OnStatus: onStatus})
+}
+
+func (c *CodexCLI) SendWithSession(ctx context.Context, req SessionRequest) (*Response, error) {
+	images, cleanup := writeTempImages(req.Images)
+	defer cleanup()
+
+	message := req.Message
+	if req.SessionID == "" {
+		message = withInstructions(req.SystemPrompt, message)
+	}
+
+	model := req.Model
+	if model == "" {
+		model = c.Model()
+	}
+	args := codexArgs(req.SessionID, model, images)
+
+	cmd := exec.CommandContext(ctx, FindCodexBin(), args...)
+	cmd.Dir = workDir(req.Dir)
+	cmd.Env = agentEnv(req.Env...)
+
+	p := &codexStream{onStatus: req.OnStatus, threadID: req.SessionID}
+	if req.OnStatus != nil {
+		req.OnStatus("💭 codex 시작...")
+	}
+	stderr, waitErr := runJSONLines(ctx, cmd, message, p.handle)
+
+	if strings.Contains(stderr, "no rollout found") || strings.Contains(p.fatal, "no rollout found") {
+		return nil, fmt.Errorf("%w: %s", ErrSessionNotFound, firstLine(stderr))
+	}
+
+	resp := p.response()
+	if resp.Model == "" {
+		resp.Model = model
+	}
+	resp.Limits = codexLimits(resp.SessionID)
+
+	if ctx.Err() == context.DeadlineExceeded {
+		return resp, fmt.Errorf("codex cli timed out")
+	}
+	if p.fatal != "" && resp.Content == "" {
+		return resp, fmt.Errorf("%w: %s", ErrRunFailed, p.fatal)
+	}
+	if waitErr != nil && resp.Content == "" {
+		if stderr != "" {
+			return resp, fmt.Errorf("codex cli error: %w, stderr: %s", waitErr, lastLines(stderr, 5))
+		}
+		return resp, fmt.Errorf("codex cli error: %w", waitErr)
+	}
+	if resp.Content == "" {
+		return resp, fmt.Errorf("codex cli produced no answer")
+	}
+	return resp, nil
+}
+
+// codexArgs builds the exec command line. The prompt goes in via stdin
+// ("-") so a long handover message never hits the argv limit.
+//
+// Approvals and the sandbox are bypassed for the same reason claude-cli
+// runs with --dangerously-skip-permissions: nobody is at the terminal to
+// approve anything, and pigeon-claw exists to give the agent the machine.
+func codexArgs(sessionID, model string, images []string) []string {
+	args := []string{"exec"}
+	if sessionID != "" {
+		args = append(args, "resume")
+	}
+	args = append(args,
+		"--json",
+		"--skip-git-repo-check",
+		"--dangerously-bypass-approvals-and-sandbox",
+	)
+	if model != "" {
+		args = append(args, "-m", model)
+	}
+	for _, img := range images {
+		args = append(args, "-i", img)
+	}
+	if sessionID != "" {
+		args = append(args, sessionID)
+	}
+	return append(args, "-")
+}
+
+// codexStream folds `codex exec --json` events into a Response.
+type codexStream struct {
+	onStatus StatusCallback
+	threadID string
+	answer   string // last agent message — Codex's final reply
+	usage    TokenUsage
+	tools    toolCounter
+	fatal    string
+}
+
+type codexEvent struct {
+	Type     string `json:"type"`
+	ThreadID string `json:"thread_id"`
+	Message  string `json:"message"`
+	Item     struct {
+		Type    string `json:"type"`
+		Text    string `json:"text"`
+		Command string `json:"command"`
+		Server  string `json:"server"`
+		Tool    string `json:"tool"`
+		Query   string `json:"query"`
+		Message string `json:"message"`
+		Changes []struct {
+			Path string `json:"path"`
+		} `json:"changes"`
+	} `json:"item"`
+	Usage struct {
+		InputTokens  int `json:"input_tokens"`
+		OutputTokens int `json:"output_tokens"`
+	} `json:"usage"`
+	Error struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+func (p *codexStream) status(s string) {
+	if p.onStatus != nil {
+		p.onStatus(s)
+	}
+}
+
+func (p *codexStream) handle(line []byte) {
+	var ev codexEvent
+	if json.Unmarshal(line, &ev) != nil {
+		return
+	}
+	switch ev.Type {
+	case "thread.started":
+		if ev.ThreadID != "" {
+			p.threadID = ev.ThreadID
+		}
+	case "item.started":
+		switch ev.Item.Type {
+		case "command_execution":
+			p.status(toolStatus("shell", ev.Item.Command))
+		case "mcp_tool_call":
+			p.status(toolStatus(ev.Item.Server+"."+ev.Item.Tool, ""))
+		case "web_search":
+			p.status(toolStatus("web_search", ev.Item.Query))
+		case "reasoning":
+			p.status("💭 thinking...")
+		}
+	case "item.completed":
+		switch ev.Item.Type {
+		case "agent_message":
+			if strings.TrimSpace(ev.Item.Text) != "" {
+				p.answer = ev.Item.Text
+			}
+			p.status("✍ writing...")
+		case "command_execution":
+			p.tools.add("shell")
+			p.status("TOOL_END:⚙ tool 완료, 다음 단계...")
+		case "file_change":
+			p.tools.add("edit")
+			p.status("TOOL_END:⚙ 파일 수정 완료")
+		case "mcp_tool_call":
+			p.tools.add(ev.Item.Server + "." + ev.Item.Tool)
+			p.status("TOOL_END:⚙ tool 완료, 다음 단계...")
+		case "web_search":
+			p.tools.add("web_search")
+		case "error":
+			// Codex reports warnings (e.g. config notices) as error items
+			// and carries on — not a failure of the run.
+		}
+	case "turn.completed":
+		p.usage.PromptTokens += ev.Usage.InputTokens
+		p.usage.OutputTokens += ev.Usage.OutputTokens
+		p.usage.TotalTokens = p.usage.PromptTokens + p.usage.OutputTokens
+	case "turn.failed":
+		p.fatal = ev.Error.Message
+	case "error":
+		if ev.Message != "" {
+			p.fatal = ev.Message
+		}
+	}
+}
+
+func (p *codexStream) response() *Response {
+	return &Response{
+		Content:   p.answer,
+		Usage:     p.usage,
+		ToolsRun:  p.tools.list,
+		SessionID: p.threadID,
+	}
+}
+
+// ListModels asks the installed Codex which models it offers. Hidden
+// models (internal reviewers, legacy entries) are left out, as Codex's
+// own picker does.
+func (c *CodexCLI) ListModels(ctx context.Context) ([]ModelInfo, error) {
+	return c.models.get(func() ([]ModelInfo, error) {
+		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, FindCodexBin(), "debug", "models").Output()
+		if err != nil {
+			return nil, fmt.Errorf("codex debug models: %w", err)
+		}
+		return parseCodexModels(out)
+	})
+}
+
+func parseCodexModels(out []byte) ([]ModelInfo, error) {
+	var doc struct {
+		Models []struct {
+			Slug        string `json:"slug"`
+			Description string `json:"description"`
+			Visibility  string `json:"visibility"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(out, &doc); err != nil {
+		return nil, fmt.Errorf("parse codex models: %w", err)
+	}
+	var models []ModelInfo
+	for _, m := range doc.Models {
+		if m.Slug == "" || m.Visibility == "hide" {
+			continue
+		}
+		models = append(models, ModelInfo{ID: m.Slug, Desc: m.Description})
+	}
+	return models, nil
+}
+
+// modelCache keeps a lister's result for a while: listing shells out to
+// the CLI, and the picker may be opened often.
+type modelCache struct {
+	mu      sync.Mutex
+	models  []ModelInfo
+	fetched time.Time
+}
+
+const modelCacheTTL = time.Hour
+
+func (m *modelCache) get(fetch func() ([]ModelInfo, error)) ([]ModelInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.models != nil && time.Since(m.fetched) < modelCacheTTL {
+		return m.models, nil
+	}
+	models, err := fetch()
+	if err != nil {
+		if m.models != nil {
+			return m.models, nil // stale beats nothing
+		}
+		return nil, err
+	}
+	m.models, m.fetched = models, time.Now()
+	return models, nil
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+func lastLines(s string, n int) string {
+	lines := strings.Split(s, "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
+}

@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 // ErrRunFailed marks a request that reached the provider and ended
@@ -10,6 +11,12 @@ import (
 // mid-execution). The session itself is intact, so callers should
 // surface the failure rather than rebuilding the session from history.
 var ErrRunFailed = errors.New("provider run failed")
+
+// ErrSessionNotFound marks a resume whose target session does not exist
+// on the agent's side (deleted, expired, or never written because the
+// first run died before saving). It is the only failure that justifies
+// starting a new native session — every other error keeps the session.
+var ErrSessionNotFound = errors.New("agent session not found")
 
 type Role string
 
@@ -84,6 +91,13 @@ type Response struct {
 	// reports one. It can differ from the configured model: nothing is
 	// pinned by default, and a run may fall back mid-flight.
 	Model string
+	// SessionID is the agent's native session the run used. Agents that
+	// mint their own IDs (Codex) only reveal it here. Session-aware
+	// providers may return a Response carrying it alongside an error, so
+	// a run that was cancelled midway still keeps its session.
+	SessionID string
+	// Limits is the subscription usage the run reported, if any.
+	Limits []RateLimit
 }
 
 // StatusCallback is called during processing to report intermediate status
@@ -98,12 +112,46 @@ type Provider interface {
 	SupportsImages() bool
 }
 
-// SessionAware is an optional interface for providers that support
-// persistent sessions (e.g., Claude CLI with --session-id/--resume).
-// When implemented, the router will pass session IDs to avoid resending
-// full conversation history on every turn.
+// SessionRequest is one turn sent to an agent that keeps its own
+// conversation on disk (Claude Code, Codex, Gemini CLI).
+type SessionRequest struct {
+	SystemPrompt string
+	Message      string
+	Images       []ContentPart
+	// SessionID resumes that native session; empty starts a new one.
+	SessionID string
+	// Model for this turn; empty means the provider's configured model.
+	// Chosen per channel, so it is passed per call rather than set on
+	// the shared provider.
+	Model    string
+	OnStatus StatusCallback
+	// Dir is where the agent runs; empty means the home directory. A
+	// session taken over from a project runs in that project.
+	Dir string
+	// KeepPrompt leaves the session's own system prompt alone — for a
+	// user's existing session that pigeon-claw only continues.
+	KeepPrompt bool
+	// Env is added to the agent's environment (e.g. PIGEON_OUTBOX).
+	Env []string
+}
+
+// SessionAware is an optional interface for agents that persist their
+// own sessions. The router sends only the new message each turn and lets
+// the agent resume its native session, instead of replaying history.
 type SessionAware interface {
-	SendWithSession(ctx context.Context, systemPrompt string, message string, images []ContentPart, tools []Tool, sessionID string, resume bool, onStatus StatusCallback) (*Response, error)
+	SendWithSession(ctx context.Context, req SessionRequest) (*Response, error)
+}
+
+// ModelInfo is one entry an agent offers in the model picker.
+type ModelInfo struct {
+	ID   string
+	Desc string
+}
+
+// ModelLister is implemented by agents that can enumerate their models at
+// runtime, so the picker follows what the installed CLI actually offers.
+type ModelLister interface {
+	ListModels(ctx context.Context) ([]ModelInfo, error)
 }
 
 // Steerable is an optional interface for providers that can inject
@@ -113,4 +161,12 @@ type SessionAware interface {
 // the caller should fall back to its busy handling.
 type Steerable interface {
 	Steer(sessionID string, message string) bool
+}
+
+// RateLimit is how much of one subscription usage window is spent, as the
+// agent CLI reports it.
+type RateLimit struct {
+	Window      string    // e.g. "5h", "7d", "30d"
+	UsedPercent float64   // 0–100
+	ResetsAt    time.Time // zero if unknown
 }

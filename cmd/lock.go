@@ -25,7 +25,7 @@ var lockFile *os.File
 // flock is atomic, so the loser fails immediately instead.
 //
 // The descriptor carries O_CLOEXEC (Go's default), so syscall.Exec during
-// !restart / auto-update drops the lock and the replacement image re-takes
+// !update drops the lock and the replacement image re-takes
 // it. Never delete the lock file to release it: a fresh file is a different
 // inode, and a second instance could lock that one in parallel.
 func acquireLock(path string) error {
@@ -71,7 +71,7 @@ func acquireLock(path string) error {
 // Checked against the process's actual command, not just liveness: a
 // crashed instance's PID gets recycled, and refusing to start because an
 // unrelated program inherited the number would be worse than the duplicate
-// this guards against. Our own PID is expected here after `!restart`,
+// this guards against. Our own PID is expected here after `!update`,
 // which execs and keeps it.
 func livePigeonClaw(pid string) string {
 	if pid == "" || pid == strconv.Itoa(os.Getpid()) {

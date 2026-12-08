@@ -10,12 +10,18 @@ DISCORD_TOKEN=
 PROVIDER_PRIORITY=claude-cli,ollama
 
 # Claude CLI (no API key needed, authenticate with: claude login)
-# Model used by claude-cli. Accepts a full model name (claude-fable-5) or an
-# alias the CLI resolves to the latest model of a tier ("fable", "opus",
-# "sonnet"). Defaults to claude-fable-5, falling back to the latest Opus
-# ("opus" alias) when the primary is unavailable/overloaded.
-# CLAUDE_CLI_MODEL=claude-fable-5
-# CLAUDE_CLI_FALLBACK_MODEL=opus
+# Default model for claude-cli; each channel can pick its own with !model.
+# CLAUDE_CLI_MODEL=claude-opus-5-5[1m]
+# CLAUDE_CLI_FALLBACK_MODEL=
+
+# Agent switching (like Orca): agent CLIs a channel can switch to with
+# !model, on top of PROVIDER_PRIORITY. "auto" offers every installed one
+# (claude-cli, codex-cli, gemini-cli); "none" turns it off; or list them.
+# Agents outside PROVIDER_PRIORITY are never used for automatic failover.
+# AGENTS=auto
+# Default models (empty = the CLI's own configured model)
+# CODEX_CLI_MODEL=
+# GEMINI_CLI_MODEL=
 
 # ANTHROPIC_MODEL=claude-sonnet-4-20250514
 

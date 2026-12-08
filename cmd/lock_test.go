@@ -46,7 +46,7 @@ func TestAcquireLockRejectsSecondProcess(t *testing.T) {
 // The old scheme trusted the *contents* of the PID file: read a PID, and if
 // that process looked dead, take over. Any way the recorded PID went stale
 // while a bot was still running — the file rewritten, deleted and recreated
-// by !restart / auto-update, or two starters both reading a dead PID left by
+// by !update, or two starters both reading a dead PID left by
 // the previous run — let a second instance start, which is how two bots ended
 // up on one Discord token and every command ran twice.
 //
@@ -219,7 +219,7 @@ func TestAcquireLockRecordsPID(t *testing.T) {
 
 // TestReleaseLockKeepsFile guards the flock invariant: deleting the file
 // would create a second lockable inode and reopen the duplicate-instance
-// hole that !restart and the auto-updater used to have.
+// hole that the restart after !update used to have.
 func TestReleaseLockKeepsFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "pigeon-claw.pid")
 	if err := acquireLock(path); err != nil {

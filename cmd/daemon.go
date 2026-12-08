@@ -5,9 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"syscall"
 )
 
 const plistName = "com.pigeon-claw"
@@ -25,8 +23,6 @@ func runDaemon(action string) {
 	case "restart":
 		daemonStop(plistPath)
 		daemonStart(plistPath)
-	case "reload":
-		daemonReload()
 	case "status":
 		daemonStatus()
 	case "logs":
@@ -120,19 +116,6 @@ func daemonStop(plistPath string) {
 	fmt.Println("pigeon-claw stopped")
 }
 
-func daemonReload() {
-	pid := findPID()
-	if pid == 0 {
-		fmt.Println("pigeon-claw is not running")
-		return
-	}
-	if err := syscall.Kill(pid, syscall.SIGHUP); err != nil {
-		fmt.Fprintf(os.Stderr, "failed to reload: %s\n", err)
-		os.Exit(1)
-	}
-	fmt.Printf("config reloaded (PID %d)\n", pid)
-}
-
 func daemonStatus() {
 	out, _ := exec.Command("launchctl", "list").CombinedOutput()
 	lines := strings.Split(string(out), "\n")
@@ -164,20 +147,4 @@ func daemonLogs(logPath string) {
 	cmd.Stderr = os.Stderr
 	fmt.Printf("Following %s (Ctrl+C to stop)\n\n", logPath)
 	cmd.Run()
-}
-
-func findPID() int {
-	out, _ := exec.Command("launchctl", "list").CombinedOutput()
-	for _, line := range strings.Split(string(out), "\n") {
-		if strings.Contains(line, plistName) {
-			parts := strings.Fields(line)
-			if len(parts) >= 1 {
-				pid, err := strconv.Atoi(parts[0])
-				if err == nil {
-					return pid
-				}
-			}
-		}
-	}
-	return 0
 }

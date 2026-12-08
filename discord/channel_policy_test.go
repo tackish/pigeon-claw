@@ -45,18 +45,3 @@ func TestChannelPolicyNoFilterServesEverything(t *testing.T) {
 		t.Fatal("with no channel lists configured, every channel is served")
 	}
 }
-
-// TestChannelPolicyFollowsReload keeps the filter correct after a SIGHUP
-// config reload moves the bot to different channels.
-func TestChannelPolicyFollowsReload(t *testing.T) {
-	h := NewHandler(nil, []string{"old-chan"}, nil, "")
-
-	h.UpdateAllowedChannels([]string{"new-chan"})
-
-	if _, _, serves := h.channelPolicy("old-chan"); serves {
-		t.Fatal("a channel dropped from the config must stop being served")
-	}
-	if _, _, serves := h.channelPolicy("new-chan"); !serves {
-		t.Fatal("a channel added by reload must start being served")
-	}
-}

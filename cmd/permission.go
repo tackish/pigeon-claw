@@ -191,7 +191,7 @@ func checkMacPermissions(reader *bufio.Reader) {
 		fmt.Println("    pigeon-claw serve")
 	} else {
 		fmt.Println("⚠ Some permissions are missing. The bot may not function fully.")
-		fmt.Println("  Re-run 'pigeon-claw permission' after granting them.")
+		fmt.Println("  Run 'pigeon-claw doctor' after granting them to check again.")
 	}
 }
 

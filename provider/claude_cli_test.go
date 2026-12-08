@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"strings"
 	"sync"
@@ -177,18 +178,24 @@ func TestSteerSessionWriteUserMessageFormat(t *testing.T) {
 
 func TestModelArgsOmittedWhenUnset(t *testing.T) {
 	// Nothing pinned: the CLI must be left to run its own configured model.
-	if args := (&ClaudeCLI{}).modelArgs(); len(args) != 0 {
+	if args := (&ClaudeCLI{}).modelArgs(""); len(args) != 0 {
 		t.Fatalf("no model configured should pass no flags, got %v", args)
 	}
 
-	args := (&ClaudeCLI{modelSetting: newModelSetting("opus"), fallback: "sonnet"}).modelArgs()
+	args := (&ClaudeCLI{modelSetting: newModelSetting("opus"), fallback: "sonnet"}).modelArgs("")
 	want := []string{"--model", "opus", "--fallback-model", "sonnet"}
 	if strings.Join(args, " ") != strings.Join(want, " ") {
 		t.Fatalf("modelArgs = %v, want %v", args, want)
 	}
 
+	// A channel's own model wins over the configured one.
+	args = (&ClaudeCLI{modelSetting: newModelSetting("opus")}).modelArgs("claude-haiku-5-5")
+	if strings.Join(args, " ") != "--model claude-haiku-5-5" {
+		t.Fatalf("per-request model args = %v", args)
+	}
+
 	// A fallback alone must not smuggle a model choice back in.
-	args = (&ClaudeCLI{fallback: "sonnet"}).modelArgs()
+	args = (&ClaudeCLI{fallback: "sonnet"}).modelArgs("")
 	if strings.Join(args, " ") != "--fallback-model sonnet" {
 		t.Fatalf("fallback-only args = %v", args)
 	}
@@ -225,9 +232,22 @@ func TestSetModelIsSafeDuringRun(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < 500; i++ {
-			_ = c.modelArgs()
+			_ = c.modelArgs("")
 			_ = c.Model()
 		}
 	}()
 	wg.Wait()
+}
+
+// A resume of a session that no longer exists ends with a result event
+// and exit 0. It must come back as ErrSessionNotFound — the one error
+// that starts a new session — not as an ordinary failed run, which keeps
+// the dead ID and fails every later message.
+func TestExecuteCmdMissingSessionIsSessionNotFound(t *testing.T) {
+	c := NewClaudeCLI("", "")
+	cmd := streamJSONCmd(`{"type":"result","subtype":"error_during_execution","is_error":true,"startup_failure_reason":"resume_target_not_found"}`)
+	_, err := c.executeCmd(context.Background(), cmd, nil, nil)
+	if !errors.Is(err, ErrSessionNotFound) {
+		t.Fatalf("err = %v, want ErrSessionNotFound", err)
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -122,9 +123,12 @@ func (c *ClaudeCLI) Steer(sessionID, message string) bool {
 // modelArgs returns the model flags for a run. Both are omitted when unset:
 // passing no --model is what lets the CLI run its own configured model, and
 // pinning a fallback here would override that choice on the retry too.
-func (c *ClaudeCLI) modelArgs() []string {
+func (c *ClaudeCLI) modelArgs(model string) []string {
 	var args []string
-	if model := c.Model(); model != "" {
+	if model == "" {
+		model = c.Model()
+	}
+	if model != "" {
 		args = append(args, "--model", model)
 	}
 	if c.fallback != "" {
@@ -140,49 +144,18 @@ func (c *ClaudeCLI) Send(ctx context.Context, systemPrompt string, messages []Me
 	return c.SendWithStatus(ctx, systemPrompt, messages, tools, nil)
 }
 
-func (c *ClaudeCLI) SendWithSession(ctx context.Context, systemPrompt string, message string, images []ContentPart, tools []Tool, sessionID string, resume bool, onStatus StatusCallback) (*Response, error) {
+func (c *ClaudeCLI) SendWithSession(ctx context.Context, req SessionRequest) (*Response, error) {
 	claudeBin := findClaudeBin()
 
-	// Save image attachments to temp files and prepend paths to the message
-	// Claude CLI can read images via its Read tool (multimodal)
-	var tmpFiles []string
-	for i, img := range images {
-		if img.Type != ContentImage || len(img.ImageData) == 0 {
-			continue
-		}
-		ext := ".png"
-		switch img.MimeType {
-		case "image/jpeg":
-			ext = ".jpg"
-		case "image/gif":
-			ext = ".gif"
-		case "image/webp":
-			ext = ".webp"
-		}
-		tmpFile, err := os.CreateTemp("", fmt.Sprintf("pigeon-img-%d-*%s", i, ext))
-		if err != nil {
-			continue
-		}
-		if _, err := tmpFile.Write(img.ImageData); err != nil {
-			tmpFile.Close()
-			os.Remove(tmpFile.Name())
-			continue
-		}
-		tmpFile.Close()
-		tmpFiles = append(tmpFiles, tmpFile.Name())
-	}
+	// Claude reads attached images with its Read tool, so hand it paths.
+	tmpFiles, cleanup := writeTempImages(req.Images)
+	defer cleanup()
+	finalMessage := withImageNote(req.Message, tmpFiles)
 
-	// Prepend image file paths to the message so Claude CLI reads them
-	finalMessage := message
-	if len(tmpFiles) > 0 {
-		var sb strings.Builder
-		sb.WriteString("[첨부된 이미지 파일 — Read 도구로 확인하세요]\n")
-		for _, f := range tmpFiles {
-			sb.WriteString(fmt.Sprintf("- %s\n", f))
-		}
-		sb.WriteString("\n")
-		sb.WriteString(message)
-		finalMessage = sb.String()
+	sessionID := req.SessionID
+	resume := sessionID != ""
+	if !resume {
+		sessionID = NewSessionID()
 	}
 
 	// stream-json input mode: the prompt goes through stdin instead of
@@ -195,21 +168,26 @@ func (c *ClaudeCLI) SendWithSession(ctx context.Context, systemPrompt string, me
 		"--output-format", "stream-json",
 		"--verbose",
 	}
-	args = append(args, c.modelArgs()...)
-
+	args = append(args, c.modelArgs(req.Model)...)
 	if resume {
-		// Resume existing session: --resume <session-id>
 		args = append(args, "--resume", sessionID)
 	} else {
-		// First turn: create session with UUID + system prompt
-		args = append(args, "--session-id", sessionID, "--system-prompt", systemPrompt)
+		args = append(args, "--session-id", sessionID)
+	}
+	// Passed on every turn, not just the first. The CLI snapshots the
+	// first one and reuses it, but drops the snapshot when it compacts the
+	// conversation — a resumed long session would otherwise fall back to
+	// the stock prompt and lose pigeon-claw's instructions.
+	if req.SystemPrompt != "" && !req.KeepPrompt {
+		args = append(args, "--system-prompt", req.SystemPrompt)
 	}
 
 	cmd := exec.CommandContext(ctx, claudeBin, args...)
-	// Fix working directory so Claude CLI always finds its sessions
-	// in the same project path (~/.claude/projects/-Users-{user}/)
-	home, _ := os.UserHomeDir()
-	cmd.Dir = home
+	// A fixed working directory keeps every session under the same
+	// project path (~/.claude/projects/-Users-{user}/), where --resume
+	// looks for it.
+	cmd.Dir = workDir(req.Dir)
+	cmd.Env = agentEnv(req.Env...)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -219,22 +197,28 @@ func (c *ClaudeCLI) SendWithSession(ctx context.Context, systemPrompt string, me
 	c.registerSteer(sessionID, ss)
 	defer c.unregisterSteer(sessionID, ss)
 
-	// Write the first message asynchronously — a large message (e.g.
-	// rebuilt conversation history) could exceed the pipe buffer and
-	// block until the CLI starts reading.
+	// Write the first message asynchronously — a large message (e.g. a
+	// conversation handed over from another agent) could exceed the pipe
+	// buffer and block until the CLI starts reading.
 	go func() {
 		ss.mu.Lock()
 		defer ss.mu.Unlock()
 		ss.writeUserMessage(finalMessage)
 	}()
 
-	resp, err := c.executeCmd(ctx, cmd, onStatus, ss)
-
-	// Cleanup temp image files after CLI is done
-	for _, f := range tmpFiles {
-		os.Remove(f)
+	resp, err := c.executeCmd(ctx, cmd, req.OnStatus, ss)
+	if errors.Is(err, ErrSessionNotFound) {
+		return nil, err
 	}
-
+	// The session exists from here on even if the run failed: report it
+	// so a cancelled or failed turn doesn't throw the conversation away.
+	if resp == nil {
+		resp = &Response{}
+		if err == nil {
+			return resp, nil
+		}
+	}
+	resp.SessionID = sessionID
 	return resp, err
 }
 
@@ -248,7 +232,7 @@ func (c *ClaudeCLI) SendWithStatus(ctx context.Context, systemPrompt string, mes
 		"--output-format", "stream-json",
 		"--verbose",
 	}
-	args = append(args, c.modelArgs()...)
+	args = append(args, c.modelArgs("")...)
 
 	cmd := exec.CommandContext(ctx, claudeBin, args...)
 
@@ -302,6 +286,8 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 	var totalInput, totalOutput int
 	var errSubtype string // set by a result event that failed without text
 	var runModel string   // model reported by the CLI for this run
+	var sessionMissing bool
+	limits := map[string]RateLimit{}
 
 	// Tool usage, in first-use order — the caller reports it so the user
 	// can see what the run actually did.
@@ -345,10 +331,13 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 				InputTokens  int `json:"input_tokens"`
 				OutputTokens int `json:"output_tokens"`
 			} `json:"usage"`
-			ResultText string  `json:"result"`
-			CostUSD    float64 `json:"cost_usd"`
-			Subtype    string  `json:"subtype"`
-			IsError    bool    `json:"is_error"`
+			ResultText    string          `json:"result"`
+			Subtype       string          `json:"subtype"`
+			IsError       bool            `json:"is_error"`
+			RateLimitInfo json.RawMessage `json:"rate_limit_info"`
+			// Set when the run never started; "resume_target_not_found"
+			// means --resume named a session that does not exist.
+			StartupFailure string `json:"startup_failure_reason"`
 		}
 
 		if err := json.Unmarshal([]byte(line), &event); err != nil {
@@ -356,6 +345,10 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 		}
 
 		switch event.Type {
+		case "rate_limit_event":
+			for _, l := range parseClaudeRateLimit(event.RateLimitInfo) {
+				limits[l.Window] = l
+			}
 		case "assistant":
 			// The model that actually answered — which is not necessarily
 			// the configured one, since the CLI picks its own default when
@@ -413,6 +406,9 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 			// report it as a completed turn.
 			totalInput += event.Usage.InputTokens
 			totalOutput += event.Usage.OutputTokens
+			if event.StartupFailure == "resume_target_not_found" {
+				sessionMissing = true
+			}
 			if event.ResultText == "" {
 				if event.IsError && errSubtype == "" {
 					errSubtype = event.Subtype
@@ -442,13 +438,17 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 		}
 	}
 
-	if err := cmd.Wait(); err != nil {
+	waitErr := cmd.Wait()
+	if sessionMissing || strings.Contains(stderrBuf.String(), "No conversation found") {
+		return nil, fmt.Errorf("%w: %s", ErrSessionNotFound, strings.TrimSpace(stderrBuf.String()))
+	}
+	if err := waitErr; err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
 			return nil, fmt.Errorf("claude cli timed out")
 		}
 		text := finalText.String()
 		if text != "" {
-			return &Response{Content: text, ToolsRun: toolsRun, Model: runModel}, nil
+			return &Response{Content: text, ToolsRun: toolsRun, Model: runModel, Limits: sortedLimits(limits)}, nil
 		}
 		stderr := strings.TrimSpace(stderrBuf.String())
 		if stderr != "" {
@@ -478,8 +478,12 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 		},
 		ToolsRun: toolsRun,
 		Model:    runModel,
+		Limits:   sortedLimits(limits),
 	}, nil
 }
+
+// ClaudeInstalled reports whether the claude CLI can be run.
+func ClaudeInstalled() bool { return binInstalled(findClaudeBin()) }
 
 // FindClaudeBin returns the path to the claude CLI binary, checking common
 // install locations before falling back to PATH lookup. Exported so other

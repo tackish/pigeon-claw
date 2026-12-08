@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"github.com/tackish/pigeon-claw/provider"
 	"net/http"
 	"os"
 	"os/exec"
@@ -96,6 +97,26 @@ func runDoctor() {
 	} else {
 		fmt.Println("  ✗ Not installed. Run: npm install -g @anthropic-ai/claude-code")
 		failed++
+	}
+	fmt.Println()
+
+	// Other agent CLIs — optional; shown so it is clear which ones the
+	// model picker will offer (AGENTS=auto lists the installed ones).
+	fmt.Println("[Other agents]")
+	for _, a := range []struct{ name, bin, install string }{
+		{"Codex", provider.FindCodexBin(), "npm install -g @openai/codex"},
+		{"Gemini CLI", provider.FindGeminiBin(), "npm install -g @google/gemini-cli"},
+	} {
+		path, err := exec.LookPath(a.bin)
+		if err != nil {
+			fmt.Printf("  - %s: not installed (optional: %s)\n", a.name, a.install)
+			continue
+		}
+		version := ""
+		if out, err := exec.Command(path, "--version").Output(); err == nil {
+			version = " " + strings.TrimSpace(string(out))
+		}
+		fmt.Printf("  ✓ %s: %s%s\n", a.name, path, version)
 	}
 	fmt.Println()
 

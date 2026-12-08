@@ -66,8 +66,7 @@ func (h *Handler) checkForTwin(s *discordgo.Session, channelID, ownID, prefix st
 			"모든 명령이 중복 실행되고, 같은 요청이 두 번 처리됩니다.\n"+
 			"찾는 법 — 이름이 `pigeon-claw` 가 아닐 수 있습니다:\n"+
 			"```\npgrep -fl 'pigeon[-_]claw|go-build|__debug_bin|dlv'\n```\n"+
-			"`!restart` 를 보내면 양쪽 모두 현재 바이너리로 재실행되어, "+
-			"하나만 살아남고 나머지는 잠금에 걸려 종료됩니다.",
+			"찾은 중복 프로세스를 종료하세요.",
 		twins+1, twins+1))
 }
 

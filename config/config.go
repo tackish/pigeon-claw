@@ -21,17 +21,23 @@ import (
 // Keep this in step with the picker list in discord/model_picker.go; a test
 // there fails if the two drift apart. Overridable per install via
 // CLAUDE_CLI_MODEL, and per channel via the /model picker.
-const DefaultClaudeCLIModel = "claude-opus-5[1m]"
+const DefaultClaudeCLIModel = "claude-opus-5-5[1m]"
 
 type Config struct {
-	DiscordToken       string
-	AnthropicAPIKey    string
-	OpenAIAPIKey       string
-	GeminiAPIKey       string
-	OllamaHost         string
-	OllamaModel        string
-	ClaudeCLIModel     string
-	ClaudeCLIFallback  string
+	DiscordToken      string
+	AnthropicAPIKey   string
+	OpenAIAPIKey      string
+	GeminiAPIKey      string
+	OllamaHost        string
+	OllamaModel       string
+	ClaudeCLIModel    string
+	ClaudeCLIFallback string
+	CodexCLIModel     string
+	GeminiCLIModel    string
+	// Agents lists agent CLIs offered for switching on top of
+	// PROVIDER_PRIORITY: "auto" (every installed one), "none", or a
+	// comma-separated list such as "codex-cli,gemini-cli".
+	Agents             string
 	AnthropicModel     string
 	OpenAIModel        string
 	GeminiModel        string
@@ -67,6 +73,9 @@ func Load() (*Config, error) {
 		OllamaModel:       envOrDefault("OLLAMA_MODEL", "llama3"),
 		ClaudeCLIModel:    envOrDefault("CLAUDE_CLI_MODEL", DefaultClaudeCLIModel),
 		ClaudeCLIFallback: os.Getenv("CLAUDE_CLI_FALLBACK_MODEL"),
+		CodexCLIModel:     os.Getenv("CODEX_CLI_MODEL"),
+		GeminiCLIModel:    os.Getenv("GEMINI_CLI_MODEL"),
+		Agents:            strings.TrimSpace(envOrDefault("AGENTS", "auto")),
 		AnthropicModel:    envOrDefault("ANTHROPIC_MODEL", "claude-sonnet-4-20250514"),
 		OpenAIModel:       envOrDefault("OPENAI_MODEL", "gpt-4o"),
 		GeminiModel:       envOrDefault("GEMINI_MODEL", "gemini-2.0-flash"),
@@ -120,10 +129,6 @@ func Current() *Config {
 	mu.RLock()
 	defer mu.RUnlock()
 	return current
-}
-
-func Reload() (*Config, error) {
-	return Load()
 }
 
 func loadEnvFile(path string) {

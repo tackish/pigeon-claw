@@ -5,7 +5,6 @@ import "strings"
 type Messages struct {
 	SessionReset       string
 	AllProvidersFailed string
-	ModelChanged       string
 	ModelUsage         string
 	ProviderNotFound   string
 	SeeAttachment      string
@@ -16,50 +15,60 @@ var langs = map[string]Messages{
 	"korean": {
 		SessionReset:       "세션이 초기화되었습니다.",
 		AllProvidersFailed: "모든 AI 제공자에 연결할 수 없습니다. 🔄 이모지를 눌러 재시도할 수 있습니다.",
-		ModelChanged:       "%s 모델이 `%s`로 변경되었습니다.",
-		ModelUsage:         "사용법: `!model <provider> <model>`\n예: `!model ollama gemma4:e4b`",
+		ModelUsage:         "사용법: `!model <provider> [model|default]`\n예: `!model codex-cli`, `!model claude-cli claude-sonnet-5-5`",
 		ProviderNotFound:   "provider '%s'를 찾을 수 없습니다.",
 		SeeAttachment:      "... (전체 내용은 첨부 파일 참조)",
 		Help: "**pigeon-claw 명령어**\n" +
 			"| 명령어 | 설명 |\n|---|---|\n" +
 			"| `!reset` | 현재 채널 세션 초기화 |\n" +
 			"| `!cancel` | 처리 중인 요청 + 대기열 취소 |\n" +
-			"| `!restart` | 봇 프로세스 재시작 |\n" +
 			"| `!update` | 최신 릴리스로 업데이트 후 재시작 |\n" +
-			"| `!status` | provider·모델, 처리/대기 현황, 마지막 에러 (= `!debug`) |\n" +
-			"| `!model` | 모델 드롭다운에서 선택 |\n",
+			"| `!status` | provider·모델, 처리/대기 현황, 마지막 에러 |\n" +
+			"| `!model` | 이 채널의 에이전트·모델 선택 (대화는 이어짐) |\n" +
+			"| `!claude` `!codex` `!gemini` | 이 채널을 해당 에이전트로 전환 (대화는 넘기지 않음) |\n" +
+			"| `!handoff [모델]` | 지금 에이전트가 인계 노트를 써서 그 모델로 넘김 (모델 없이 쓰면 목록) |\n" +
+			"| `!session [에이전트]` | 기존 세션을 골라 그대로 이어가기 (다른 에이전트를 지정하면 그 칸만 지정) |\n" +
+			"| `!channels` | 이 봇이 응답하는 채널 목록 |\n" +
+			"| `!channel add <채널> [mention]` | 이 봇이 응답할 채널 추가 (`remove`로 제거, 재시작 불필요) |\n" +
+			"| `!dir [경로]` | 이 채널의 작업 폴더 보기/지정 (모든 에이전트가 여기서 실행) |\n",
 	},
 	"japanese": {
 		SessionReset:       "セッションがリセットされました。",
 		AllProvidersFailed: "すべてのAIプロバイダーに接続できません。🔄 リアクションでリトライできます。",
-		ModelChanged:       "%s モデルが `%s` に変更されました。",
-		ModelUsage:         "使い方: `!model <provider> <model>`\n例: `!model ollama gemma4:e4b`",
+		ModelUsage:         "使い方: `!model <provider> [model|default]`\n例: `!model codex-cli`, `!model claude-cli claude-sonnet-5-5`",
 		ProviderNotFound:   "プロバイダー '%s' が見つかりません。",
 		SeeAttachment:      "... (全文は添付ファイルを参照)",
 		Help: "**pigeon-claw コマンド**\n" +
 			"| コマンド | 説明 |\n|---|---|\n" +
 			"| `!reset` | セッションリセット |\n" +
 			"| `!cancel` | 実行中のリクエストと待機列をキャンセル |\n" +
-			"| `!restart` | ボット再起動 |\n" +
 			"| `!update` | 最新リリースに更新して再起動 |\n" +
-			"| `!status` | プロバイダー・モデル、処理/待機、最後のエラー (= `!debug`) |\n" +
-			"| `!model` | モデルをドロップダウンから選択 |\n",
+			"| `!status` | プロバイダー・モデル、処理/待機、最後のエラー |\n" +
+			"| `!model` | このチャンネルのエージェント・モデルを選択 (会話は継続) |\n" +
+			"| `!claude` `!codex` `!gemini` | このチャンネルのエージェントを切り替え |\n" +
+			"| `!handoff [model]` | 引き継ぎノート付きでそのモデルへ切り替え |\n" +
+			"| `!channel add <channel>` | 応答するチャンネルを追加 (再起動不要) |\n" +
+			"| `!session` | このマシンの既存セッションを選んで継続 |\n" +
+			"| `!dir [パス]` | 作業フォルダの表示/設定 |\n",
 	},
 	"chinese": {
 		SessionReset:       "会话已重置。",
 		AllProvidersFailed: "无法连接到任何AI提供商。点击 🔄 重试。",
-		ModelChanged:       "%s 模型已更改为 `%s`。",
-		ModelUsage:         "用法: `!model <provider> <model>`\n例: `!model ollama gemma4:e4b`",
+		ModelUsage:         "用法: `!model <provider> [model|default]`\n例: `!model codex-cli`, `!model claude-cli claude-sonnet-5-5`",
 		ProviderNotFound:   "找不到提供商 '%s'。",
 		SeeAttachment:      "... (完整内容请参阅附件)",
 		Help: "**pigeon-claw 命令**\n" +
 			"| 命令 | 说明 |\n|---|---|\n" +
 			"| `!reset` | 重置会话 |\n" +
 			"| `!cancel` | 取消当前请求和等待队列 |\n" +
-			"| `!restart` | 重启机器人 |\n" +
 			"| `!update` | 更新到最新版本并重启 |\n" +
-			"| `!status` | provider·模型、处理/等待、最近错误 (= `!debug`) |\n" +
-			"| `!model` | 从下拉菜单选择模型 |\n",
+			"| `!status` | provider·模型、处理/等待、最近错误 |\n" +
+			"| `!model` | 选择此频道的代理和模型 (对话继续) |\n" +
+			"| `!claude` `!codex` `!gemini` | 切换此频道的代理 |\n" +
+			"| `!handoff [model]` | 附交接说明切换到该模型 |\n" +
+			"| `!channel add <channel>` | 添加响应频道 (无需重启) |\n" +
+			"| `!session` | 选择本机已有会话并继续 |\n" +
+			"| `!dir [路径]` | 查看/设置工作目录 |\n",
 	},
 	"": defaultMessages,
 }
@@ -67,18 +76,22 @@ var langs = map[string]Messages{
 var defaultMessages = Messages{
 	SessionReset:       "Session has been reset.",
 	AllProvidersFailed: "Unable to connect to any AI provider. React with 🔄 to retry.",
-	ModelChanged:       "%s model changed to `%s`.",
-	ModelUsage:         "Usage: `!model <provider> <model>`\nExample: `!model ollama gemma4:e4b`",
+	ModelUsage:         "Usage: `!model <provider> [model|default]`\nExample: `!model codex-cli`, `!model claude-cli claude-sonnet-5-5`",
 	ProviderNotFound:   "Provider '%s' not found.",
 	SeeAttachment:      "... (see attached file for full content)",
 	Help: "**pigeon-claw Commands**\n" +
 		"| Command | Description |\n|---|---|\n" +
 		"| `!reset` | Reset channel session |\n" +
 		"| `!cancel` | Cancel the running request and the queue |\n" +
-		"| `!restart` | Restart bot process |\n" +
 		"| `!update` | Update to the latest release and restart |\n" +
-		"| `!status` | Providers, models, queue and last error (= `!debug`) |\n" +
-		"| `!model` | Pick a model from a dropdown |\n",
+		"| `!status` | Providers, models, queue and last error |\n" +
+		"| `!model` | Pick this channel's agent and model (conversation carries over) |\n" +
+		"| `!claude` `!codex` `!gemini` | Switch this channel to that agent (no context carried) |\n" +
+		"| `!handoff [model]` | Hand over to that model with a note from the current agent (no model: pick from a menu) |\n" +
+		"| `!session` | Continue one of this machine's Claude/Codex sessions here |\n" +
+		"| `!dir [path]` | Show or set the folder this channel's agents work in |\n" +
+		"| `!channels` | List the channels this bot answers in |\n" +
+		"| `!channel add <channel> [mention]` | Answer in another channel too (`remove` to drop; no restart) |\n",
 }
 
 func Get(language string) Messages {

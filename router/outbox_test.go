@@ -1,0 +1,37 @@
+package router
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestCollectFilesTakesTheOutboxAndNewImagesTheReplyNames(t *testing.T) {
+	dir := t.TempDir()
+	outbox := filepath.Join(dir, "outbox")
+	os.MkdirAll(outbox, 0755)
+	os.WriteFile(filepath.Join(outbox, "b.png"), []byte("x"), 0644)
+	os.WriteFile(filepath.Join(outbox, "a.txt"), []byte("x"), 0644)
+	os.WriteFile(filepath.Join(outbox, ".partial"), []byte("x"), 0644)
+
+	start := time.Now()
+	fresh := filepath.Join(dir, "shot.png")
+	os.WriteFile(fresh, []byte("x"), 0644)
+	stale := filepath.Join(dir, "old.png")
+	os.WriteFile(stale, []byte("x"), 0644)
+	old := start.Add(-time.Hour)
+	os.Chtimes(stale, old, old)
+
+	reply := "Saved the screen to " + fresh + ". An older one is at `" + stale + "`, and /nope/missing.png."
+	got := collectFiles(outbox, reply, start)
+	want := []string{filepath.Join(outbox, "a.txt"), filepath.Join(outbox, "b.png"), fresh}
+	if len(got) != len(want) {
+		t.Fatalf("files = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("files = %v, want %v", got, want)
+		}
+	}
+}

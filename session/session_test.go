@@ -34,8 +34,8 @@ func TestSlidingWindow(t *testing.T) {
 		sess.Append(provider.Message{Role: provider.RoleUser, Content: "msg"})
 	}
 
-	if sess.MessageCount() != 5 {
-		t.Fatalf("expected 5 messages after truncation, got %d", sess.MessageCount())
+	if len(sess.History()) != 5 {
+		t.Fatalf("expected 5 messages after truncation, got %d", len(sess.History()))
 	}
 }
 
@@ -66,24 +66,30 @@ func TestFilePersistence(t *testing.T) {
 	}
 }
 
-func TestReset(t *testing.T) {
+func TestResetStartsOverButKeepsTheAgentChoice(t *testing.T) {
 	dir := t.TempDir()
 	store := NewStore(50, dir)
 
 	sess := store.GetOrCreate("ch4")
 	sess.Append(provider.Message{Role: provider.RoleUser, Content: "bye"})
+	sess.Record(provider.RoleUser, "", "", "bye")
+	sess.SetAgentModel("codex-cli", "gpt-6-luna", true)
+	sess.SetNativeSession("codex-cli", "thread-1", 1)
 	store.Reset("ch4")
 
-	// File should be deleted
-	filePath := filepath.Join(dir, "channel_ch4.json")
-	if _, err := os.Stat(filePath); !os.IsNotExist(err) {
-		t.Fatal("session file not deleted after reset")
+	if _, err := os.Stat(filepath.Join(dir, "channel_ch4.log.jsonl")); !os.IsNotExist(err) {
+		t.Fatal("conversation log should be removed on reset")
 	}
 
-	// New session should be empty
-	sess2 := store.GetOrCreate("ch4")
-	if sess2.MessageCount() != 0 {
-		t.Fatalf("expected 0 messages after reset, got %d", sess2.MessageCount())
+	sess2 := NewStore(50, dir).GetOrCreate("ch4")
+	if len(sess2.History()) != 0 || sess2.LastSeq() != 0 {
+		t.Fatalf("expected an empty conversation after reset, got %d messages, seq %d", len(sess2.History()), sess2.LastSeq())
+	}
+	if _, ok := sess2.NativeSession("codex-cli"); ok {
+		t.Fatal("native sessions should be dropped on reset")
+	}
+	if sess2.GetAgent() != "codex-cli" || sess2.ModelFor("codex-cli") != "gpt-6-luna" {
+		t.Fatalf("reset should keep the agent and model, got %q / %q", sess2.GetAgent(), sess2.ModelFor("codex-cli"))
 	}
 }
 
@@ -128,86 +134,84 @@ func TestActiveProvider(t *testing.T) {
 	}
 }
 
-func TestCLISessionIDPersistence(t *testing.T) {
+func TestNativeSessionsPersistPerAgent(t *testing.T) {
 	dir := t.TempDir()
-	store := NewStore(50, dir)
+	sess := NewStore(50, dir).GetOrCreate("ch_cli")
 
-	sess := store.GetOrCreate("ch_cli")
+	if _, ok := sess.NativeSession("claude-cli"); ok {
+		t.Fatal("expected no session initially")
+	}
+	sess.SetNativeSession("claude-cli", "claude-uuid", 3)
+	sess.SetNativeSession("codex-cli", "codex-thread", 5)
 
-	// Initially empty
-	if id := sess.GetCLISessionID(); id != "" {
-		t.Fatalf("expected empty CLI session ID, got '%s'", id)
+	sess2 := NewStore(50, dir).GetOrCreate("ch_cli")
+	c, ok := sess2.NativeSession("claude-cli")
+	if !ok || c.ID != "claude-uuid" || c.Synced != 3 {
+		t.Fatalf("claude session not restored: %+v %v", c, ok)
+	}
+	x, ok := sess2.NativeSession("codex-cli")
+	if !ok || x.ID != "codex-thread" || x.Synced != 5 {
+		t.Fatalf("codex session not restored: %+v %v", x, ok)
 	}
 
-	// Set and verify
-	sess.SetCLISessionID("test-uuid-1234")
-	if id := sess.GetCLISessionID(); id != "test-uuid-1234" {
-		t.Fatalf("expected 'test-uuid-1234', got '%s'", id)
+	sess2.DropNativeSession("codex-cli")
+	if _, ok := sess2.NativeSession("codex-cli"); ok {
+		t.Fatal("dropped session still present")
 	}
-
-	// Restore from disk
-	store2 := NewStore(50, dir)
-	sess2 := store2.GetOrCreate("ch_cli")
-	if id := sess2.GetCLISessionID(); id != "test-uuid-1234" {
-		t.Fatalf("CLI session ID not restored from JSON, got '%s'", id)
-	}
-
-	// Reset should clear it
-	store2.Reset("ch_cli")
-	sess3 := store2.GetOrCreate("ch_cli")
-	if id := sess3.GetCLISessionID(); id != "" {
-		t.Fatalf("expected empty after reset, got '%s'", id)
+	if _, ok := sess2.NativeSession("claude-cli"); !ok {
+		t.Fatal("dropping one agent's session must not touch another's")
 	}
 }
 
-// Simulates pigeon-claw crash → restart → session restored from JSON
-func TestRestartResumesSession(t *testing.T) {
+// A channel file from before multi-agent support carries cli_session_id.
+// Upgrading must keep resuming that Claude session, not start over.
+func TestLegacyCLISessionIDIsMigrated(t *testing.T) {
 	dir := t.TempDir()
-
-	// === Phase 1: Bot running, conversation happens ===
-	store1 := NewStore(50, dir)
-	sess1 := store1.GetOrCreate("ch_restart")
-	sess1.SetActiveProvider("claude-cli")
-	sess1.SetCLISessionID("abc-123-uuid")
-	sess1.Append(provider.Message{Role: provider.RoleUser, Content: "hello"})
-	sess1.Append(provider.Message{Role: provider.RoleAssistant, Content: "hi there"})
-	sess1.Append(provider.Message{Role: provider.RoleUser, Content: "do something"})
-
-	// === Phase 2: Bot crashes (store1 goes away) ===
-	store1 = nil
-
-	// === Phase 3: Bot restarts, loads from disk ===
-	store2 := NewStore(50, dir)
-	sess2 := store2.GetOrCreate("ch_restart")
-
-	// Verify everything is restored
-	if sess2.GetCLISessionID() != "abc-123-uuid" {
-		t.Fatalf("CLI session ID not restored, got '%s'", sess2.GetCLISessionID())
-	}
-	if sess2.GetActiveProvider() != "claude-cli" {
-		t.Fatalf("active provider not restored, got '%s'", sess2.GetActiveProvider())
-	}
-	if sess2.MessageCount() != 3 {
-		t.Fatalf("expected 3 messages, got %d", sess2.MessageCount())
+	legacy := `{"channel_id":"ch_old","messages":[],"active_provider":"claude-cli","cli_session_id":"abc-123-uuid"}`
+	if err := os.WriteFile(filepath.Join(dir, "channel_ch_old.json"), []byte(legacy), 0644); err != nil {
+		t.Fatal(err)
 	}
 
-	// Verify resume logic: CLISessionID is not empty → resume=true
-	resume := sess2.GetCLISessionID() != ""
-	if !resume {
-		t.Fatal("should resume existing session after restart")
+	sess := NewStore(50, dir).GetOrCreate("ch_old")
+	n, ok := sess.NativeSession("claude-cli")
+	if !ok || n.ID != "abc-123-uuid" {
+		t.Fatalf("legacy session not migrated: %+v %v", n, ok)
+	}
+	if n.Synced != sess.LastSeq() {
+		t.Fatalf("migrated session should be in sync with the (empty) log, synced=%d seq=%d", n.Synced, sess.LastSeq())
 	}
 
-	// Simulate new message after restart
-	sess2.Append(provider.Message{Role: provider.RoleUser, Content: "continue after restart"})
-	history := sess2.History()
-	lastMsg := history[len(history)-1]
-	if lastMsg.Content != "continue after restart" {
-		t.Fatalf("expected last message to be new one, got '%s'", lastMsg.Content)
+	// And the migration sticks after another restart.
+	again, ok := NewStore(50, dir).GetOrCreate("ch_old").NativeSession("claude-cli")
+	if !ok || again.ID != "abc-123-uuid" {
+		t.Fatalf("migration not persisted: %+v %v", again, ok)
+	}
+}
+
+func TestLogIsNeverTrimmedAndSurvivesRestart(t *testing.T) {
+	dir := t.TempDir()
+	sess := NewStore(5, dir).GetOrCreate("ch_log") // tiny API window
+
+	for i := 0; i < 20; i++ {
+		sess.Record(provider.RoleUser, "", "", "q")
+		sess.Record(provider.RoleAssistant, "claude-cli", "claude-opus-5-5", "a")
 	}
 
-	// CLI session ID should still be the same
-	if sess2.GetCLISessionID() != "abc-123-uuid" {
-		t.Fatalf("CLI session ID changed after append, got '%s'", sess2.GetCLISessionID())
+	sess2 := NewStore(5, dir).GetOrCreate("ch_log")
+	all := sess2.Between(0, 0)
+	if len(all) != 40 || sess2.LastSeq() != 40 {
+		t.Fatalf("expected 40 log entries, got %d (seq %d)", len(all), sess2.LastSeq())
+	}
+	if all[1].Agent != "claude-cli" || all[1].Model != "claude-opus-5-5" {
+		t.Fatalf("assistant entry lost its agent/model: %+v", all[1])
+	}
+
+	mid := sess2.Between(10, 13)
+	if len(mid) != 2 || mid[0].Seq != 11 || mid[1].Seq != 12 {
+		t.Fatalf("Between(10,13) = %+v", mid)
+	}
+	if got := sess2.Between(40, 0); got != nil {
+		t.Fatalf("nothing after the last entry, got %+v", got)
 	}
 }
 
@@ -230,7 +234,7 @@ func TestConcurrentAccess(t *testing.T) {
 	}
 
 	// Should have exactly 100 (max) due to sliding window
-	count := sess.MessageCount()
+	count := len(sess.History())
 	if count != 100 {
 		t.Fatalf("expected 100 messages, got %d", count)
 	}

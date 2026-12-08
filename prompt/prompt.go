@@ -47,6 +47,15 @@ what you did, what the result was, and anything that needs their attention
 enough for a small task; a few for a long one. If a command failed or you
 couldn't finish something, say so plainly instead of stopping quietly.
 
+## Showing images and files in the chat
+The user reads you in Discord and cannot open files on this Mac. To show a
+screenshot, image, chart or any other file, save it into the folder named by
+the $PIGEON_OUTBOX environment variable, e.g.
+` + "`" + `screencapture -x "$PIGEON_OUTBOX/screen.png"` + "`" + `.
+Everything in that folder is posted to the chat with your reply and then
+removed. Do it whenever seeing it helps — a UI state, a chart, an error on
+screen — without being asked. Don't paste the path into your reply.
+
 ## Long-running Jobs (CRITICAL)
 
 Your CLI session is the bottleneck: while you wait for a command to finish,
@@ -104,25 +113,28 @@ ls -lt ~/.pigeon-claw/jobs/job_*.log 2>/dev/null | head -20
 - Anything where you need the output to continue the current response.`
 
 type Builder struct {
-	basePrompt string
-	language   string
+	custom   string
+	language string
 }
 
-func NewBuilder(customPrompt string, isCLI bool, language string) *Builder {
-	base := customPrompt
+func NewBuilder(customPrompt string, language string) *Builder {
+	return &Builder{custom: customPrompt, language: language}
+}
+
+// BuildFor returns the prompt for an agent CLI (agent=true: it brings its
+// own tools) or an API provider driving pigeon-claw's tools. A custom
+// prompt applies to both.
+func (b *Builder) BuildFor(agent bool) string {
+	base := b.custom
 	if base == "" {
-		if isCLI {
+		if agent {
 			base = cliBasePrompt
 		} else {
 			base = defaultBasePrompt
 		}
 	}
-	return &Builder{basePrompt: base, language: language}
-}
-
-func (b *Builder) Build() string {
 	var sb strings.Builder
-	sb.WriteString(b.basePrompt)
+	sb.WriteString(base)
 
 	if b.language != "" {
 		sb.WriteString("\n\n")

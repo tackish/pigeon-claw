@@ -5,7 +5,9 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/tackish/pigeon-claw/config"
@@ -32,16 +34,15 @@ func New(cfg *config.Config) (*Bot, error) {
 
 	dg.Identify.Intents = discordgo.IntentsGuildMessages | discordgo.IntentsMessageContent
 
-	providers := buildProviders(cfg)
+	providers, failover := buildProviders(cfg)
 	if len(providers) == 0 {
 		return nil, fmt.Errorf("no providers configured. Set at least one API key")
 	}
 
 	store := session.NewStore(cfg.MaxSessionMessages, cfg.SessionDir)
-	isCLI := len(cfg.ProviderPriority) > 0 && cfg.ProviderPriority[0] == "claude-cli"
-	promptBuilder := prompt.NewBuilder(cfg.SystemPrompt, isCLI, cfg.ResponseLanguage)
+	promptBuilder := prompt.NewBuilder(cfg.SystemPrompt, cfg.ResponseLanguage)
 	exec := executor.New(cfg.ExecTimeout, cfg.MaxToolOutput)
-	rtr := router.New(providers, store, promptBuilder, exec, cfg.MaxToolIterations, cfg.RequestTimeout)
+	rtr := router.New(providers, failover, store, promptBuilder, exec, cfg.MaxToolIterations, cfg.RequestTimeout)
 	handler := discord.NewHandler(rtr, cfg.AllowedChannels, cfg.MentionChannels, cfg.ResponseLanguage)
 
 	dg.AddHandler(handler.OnMessageCreate)
@@ -72,52 +73,67 @@ func (b *Bot) Run() error {
 	// Register slash commands
 	b.handler.RegisterSlashCommands(b.session)
 
-	// Send restart completion message if restarted via !restart
+	// Send restart completion message if restarted via !update
 	if ch := os.Getenv("PIGEON_RESTART_CHANNEL"); ch != "" {
 		b.session.ChannelMessageSend(ch, "-# ✅ 재시작 완료")
 		os.Unsetenv("PIGEON_RESTART_CHANNEL")
 	}
 
-	// Handle SIGHUP for config reload
-	sighup := make(chan os.Signal, 1)
-	signal.Notify(sighup, syscall.SIGHUP)
-
 	// Handle SIGINT/SIGTERM for shutdown
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 
+	stop := make(chan struct{})
+	go b.watchChannels(stop)
+
+	<-quit
+	close(stop)
+	slog.Info("shutting down")
+	return nil
+}
+
+// watchChannels applies edits to the config file's channel lists without
+// a restart. Other settings still take effect on the next start.
+func (b *Bot) watchChannels(stop <-chan struct{}) {
+	path := config.Path()
+	modTime := func() time.Time {
+		if st, err := os.Stat(path); err == nil {
+			return st.ModTime()
+		}
+		return time.Time{}
+	}
+	last := modTime()
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
 	for {
 		select {
-		case <-sighup:
-			slog.Info("received SIGHUP, reloading config")
-			newCfg, err := config.Reload()
-			if err != nil {
-				slog.Error("failed to reload config", "error", err)
-				continue
-			}
-			newProviders := buildProviders(newCfg)
-			if len(newProviders) == 0 {
-				slog.Error("no providers in new config, keeping current")
-				continue
-			}
-			b.router.UpdateProviders(newProviders)
-			b.handler.UpdateAllowedChannels(newCfg.AllowedChannels)
-			b.handler.UpdateMentionChannels(newCfg.MentionChannels)
-			b.cfg = newCfg
-			slog.Info("config reloaded",
-				"providers", len(newProviders),
-				"allowed_channels", newCfg.AllowedChannels,
-				"mention_channels", newCfg.MentionChannels,
-			)
-
-		case <-quit:
-			slog.Info("shutting down")
-			return nil
+		case <-stop:
+			return
+		case <-ticker.C:
+		}
+		mt := modTime()
+		if mt.Equal(last) {
+			continue
+		}
+		last = mt
+		allowed, mention, err := config.ReadChannels(path)
+		if err != nil {
+			slog.Warn("config changed but could not be read", "error", err)
+			continue
+		}
+		if b.handler.SetChannels(allowed, mention) {
+			slog.Info("channels reloaded from config", "allowed", allowed, "mention", mention)
 		}
 	}
 }
 
-func buildProviders(cfg *config.Config) []provider.Provider {
+// buildProviders returns every usable provider and the failover chain.
+//
+// The chain is PROVIDER_PRIORITY, as before. Agent CLIs named by AGENTS
+// (by default every one installed) are added after it: a channel can
+// switch to them from the model picker, but they are not tried
+// automatically when the chain fails.
+func buildProviders(cfg *config.Config) ([]provider.Provider, []string) {
 	available := map[string]func() provider.Provider{
 		"claude": func() provider.Provider {
 			if cfg.AnthropicAPIKey == "" {
@@ -145,13 +161,24 @@ func buildProviders(cfg *config.Config) []provider.Provider {
 			// operator cleared it, which then passes no --model at all.
 			return provider.NewClaudeCLI(cfg.ClaudeCLIModel, cfg.ClaudeCLIFallback)
 		},
+		"codex-cli": func() provider.Provider {
+			return provider.NewCodexCLI(cfg.CodexCLIModel)
+		},
+		"gemini-cli": func() provider.Provider {
+			return provider.NewGeminiCLI(cfg.GeminiCLIModel)
+		},
 	}
 
 	var providers []provider.Provider
+	var failover []string
+	built := map[string]bool{}
 	for _, name := range cfg.ProviderPriority {
 		factory, ok := available[name]
 		if !ok {
 			slog.Warn("unknown provider in priority list", "provider", name)
+			continue
+		}
+		if built[name] {
 			continue
 		}
 		p := factory()
@@ -160,8 +187,53 @@ func buildProviders(cfg *config.Config) []provider.Provider {
 			continue
 		}
 		providers = append(providers, p)
+		failover = append(failover, name)
+		built[name] = true
 		slog.Info("provider enabled", "provider", name)
 	}
 
-	return providers
+	for _, name := range switchableAgents(cfg.Agents) {
+		if built[name] {
+			continue
+		}
+		providers = append(providers, available[name]())
+		built[name] = true
+		slog.Info("agent available for switching", "agent", name)
+	}
+
+	return providers, failover
+}
+
+// agentInstalled says whether each agent CLI can run on this machine.
+var agentInstalled = map[string]func() bool{
+	"claude-cli": func() bool { return provider.ClaudeInstalled() },
+	"codex-cli":  provider.CodexInstalled,
+	"gemini-cli": provider.GeminiInstalled,
+}
+
+// switchableAgents resolves the AGENTS setting to agent names.
+func switchableAgents(setting string) []string {
+	order := []string{"claude-cli", "codex-cli", "gemini-cli"}
+	switch setting {
+	case "", "none", "off":
+		return nil
+	case "auto":
+		var out []string
+		for _, name := range order {
+			if agentInstalled[name]() {
+				out = append(out, name)
+			}
+		}
+		return out
+	}
+	var out []string
+	for _, name := range strings.Split(setting, ",") {
+		name = strings.TrimSpace(name)
+		if _, ok := agentInstalled[name]; !ok {
+			slog.Warn("unknown agent in AGENTS", "agent", name)
+			continue
+		}
+		out = append(out, name)
+	}
+	return out
 }

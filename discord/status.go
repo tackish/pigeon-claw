@@ -10,7 +10,7 @@ import (
 	"github.com/tackish/pigeon-claw/update"
 )
 
-// sendStatus answers !status (and its !debug alias) with everything known
+// sendStatus answers !status with everything known
 // about this channel: which process replied, what is running or waiting,
 // which providers and models are configured, and the last request/error.
 //
@@ -31,8 +31,26 @@ func (h *Handler) sendStatus(s *discordgo.Session, channelID string) {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "**Status** — `%s` pid %d, v%s\n", host, os.Getpid(), update.Current())
 	fmt.Fprintf(&sb, "- Channel: `%s`\n", channelID)
-	fmt.Fprintf(&sb, "- Messages: %d\n", sess.MessageCount())
-	fmt.Fprintf(&sb, "- CLI Session: `%s`\n", orNone(sess.GetCLISessionID()))
+	fmt.Fprintf(&sb, "- 작업 폴더: `%s`\n", shortPath(sess.GetDir()))
+	agent := h.router.AgentFor(channelID)
+	for _, p := range h.router.GetProviders() {
+		if p.Name() == agent {
+			fmt.Fprintf(&sb, "- Agent: **%s** · `%s`\n", agentLabel(agent), displayModel(h.channelModel(channelID, p)))
+		}
+	}
+	fmt.Fprintf(&sb, "- 대화 기록: %d개\n", sess.LastSeq())
+	natives := sess.NativeSessions()
+	for _, p := range h.router.GetProviders() {
+		n, ok := natives[p.Name()]
+		if !ok {
+			continue
+		}
+		behind := ""
+		if missed := sess.LastSeq() - n.Synced; missed > 0 {
+			behind = fmt.Sprintf(" (넘겨받을 대화 %d개)", missed)
+		}
+		fmt.Fprintf(&sb, "- %s 세션: `%s`%s\n", agentLabel(p.Name()), n.ID, behind)
+	}
 
 	// A queued message is answered with nothing but a 📥 reaction, so this
 	// is the only place the user can see it is still coming.
@@ -47,14 +65,28 @@ func (h *Handler) sendStatus(s *discordgo.Session, channelID string) {
 		fmt.Fprintf(&sb, "- 대기 중: %d개\n", waiting)
 	}
 
-	sb.WriteString("\n**Providers** (우선순위 순)\n")
+	sb.WriteString("\n**Providers** (우선순위 순, 실패 시 다음으로)\n")
 	active := sess.GetActiveProvider()
-	for i, p := range h.router.GetProviders() {
+	n := 0
+	var switchOnly []string
+	for _, p := range h.router.GetProviders() {
+		if !h.router.InFailover(p.Name()) {
+			switchOnly = append(switchOnly, p.Name())
+			continue
+		}
+		n++
 		marker := ""
 		if p.Name() == active {
-			marker = " ← active"
+			marker = " ← 마지막 응답"
 		}
-		fmt.Fprintf(&sb, "%d. %s (`%s`)%s\n", i+1, p.Name(), displayModel(p.Model()), marker)
+		fmt.Fprintf(&sb, "%d. %s (`%s`)%s\n", n, p.Name(), displayModel(h.channelModel(channelID, p)), marker)
+	}
+	if len(switchOnly) > 0 {
+		fmt.Fprintf(&sb, "- 전환 전용: %s\n", strings.Join(switchOnly, ", "))
+	}
+
+	if usage := h.usageLines(); usage != "" {
+		sb.WriteString("\n**사용량** (마지막 응답 기준)\n" + usage)
 	}
 
 	if debug := h.router.GetDebug(channelID); debug != nil {
@@ -85,12 +117,4 @@ func (h *Handler) sendStatus(s *discordgo.Session, channelID string) {
 	if err == nil && sent != nil {
 		go h.checkForTwin(s, channelID, sent.ID, "**Status**")
 	}
-}
-
-// orNone keeps an empty value from rendering as an empty code span.
-func orNone(v string) string {
-	if v == "" {
-		return "none"
-	}
-	return v
 }

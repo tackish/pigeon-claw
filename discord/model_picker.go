@@ -1,9 +1,11 @@
 package discord
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/tackish/pigeon-claw/provider"
@@ -19,6 +21,42 @@ const modelDefaultValue = "__default__"
 
 // modelDefaultLabel names an unpinned model wherever one is displayed.
 const modelDefaultLabel = "CLI 기본값"
+
+// agentLabels are the names shown for providers in the picker and status.
+var agentLabels = map[string]string{
+	"claude-cli": "Claude Code",
+	"codex-cli":  "Codex",
+	"gemini-cli": "Gemini CLI",
+	"claude":     "Claude API",
+	"openai":     "OpenAI API",
+	"gemini":     "Gemini API",
+	"ollama":     "Ollama",
+}
+
+func agentLabel(name string) string {
+	if l, ok := agentLabels[name]; ok {
+		return l
+	}
+	return name
+}
+
+// isAgent reports whether p keeps its own sessions — those take their
+// model per channel; API providers share one model across channels.
+func isAgent(p provider.Provider) bool {
+	_, ok := p.(provider.SessionAware)
+	return ok
+}
+
+// channelModel is the model p runs for channelID: the channel's pick for
+// an agent, otherwise the provider's configured model ("" = unpinned).
+func (h *Handler) channelModel(channelID string, p provider.Provider) string {
+	if isAgent(p) {
+		if m := h.router.GetSessions().GetOrCreate(channelID).ModelFor(p.Name()); m != "" {
+			return m
+		}
+	}
+	return p.Model()
+}
 
 // displayModel renders a provider's configured model for the UI. Empty
 // means nothing is pinned and the provider picks for itself.
@@ -41,16 +79,15 @@ type modelChoice struct {
 // Full IDs only — no aliases. An alias hides which model actually runs and
 // does not track what you would expect: `opus` resolves to claude-opus-4-8,
 // not claude-opus-5. The `[1m]` suffix selects the 1M-context variant; every
-// entry below was verified against claude CLI 2.1.220.
+// entry below was verified against claude CLI 2.1.337.
 var claudeCLIModels = []modelChoice{
-	{ID: "claude-fable-5", Name: "claude-fable-5", Desc: "가장 강력 — 긴 작업, 1M 컨텍스트 기본"},
-	{ID: "claude-opus-5[1m]", Name: "claude-opus-5[1m]", Desc: "복잡한 코딩·에이전트 작업, 1M 컨텍스트"},
-	{ID: "claude-opus-5", Name: "claude-opus-5", Desc: "복잡한 코딩·에이전트 작업"},
-	{ID: "claude-opus-4-8[1m]", Name: "claude-opus-4-8[1m]", Desc: "이전 세대 Opus, 1M 컨텍스트"},
+	{ID: "claude-fable-5-2", Name: "claude-fable-5-2", Desc: "가장 강력 — 긴 작업"},
+	{ID: "claude-opus-5-5[1m]", Name: "claude-opus-5-5[1m]", Desc: "복잡한 코딩·에이전트 작업, 1M 컨텍스트"},
+	{ID: "claude-opus-5-5", Name: "claude-opus-5-5", Desc: "복잡한 코딩·에이전트 작업"},
+	{ID: "claude-sonnet-5-5", Name: "claude-sonnet-5-5", Desc: "빠르고 저렴 — 일상 작업"},
+	{ID: "claude-haiku-5-5", Name: "claude-haiku-5-5", Desc: "가장 빠르고 저렴"},
+	{ID: "claude-opus-5[1m]", Name: "claude-opus-5[1m]", Desc: "이전 세대 Opus, 1M 컨텍스트"},
 	{ID: "claude-opus-4-8", Name: "claude-opus-4-8", Desc: "이전 세대 Opus"},
-	{ID: "claude-sonnet-5[1m]", Name: "claude-sonnet-5[1m]", Desc: "빠르고 저렴, 1M 컨텍스트"},
-	{ID: "claude-sonnet-5", Name: "claude-sonnet-5", Desc: "빠르고 저렴 — 일상 작업"},
-	{ID: "claude-haiku-4-5", Name: "claude-haiku-4-5", Desc: "가장 빠르고 저렴"},
 }
 
 // claudeAPIModels are offered for the `claude` provider, which posts to the
@@ -61,11 +98,10 @@ var claudeCLIModels = []modelChoice{
 // model. The API also has no notion of "no model" — the field is required —
 // so this provider gets no unset option either (see picker below).
 var claudeAPIModels = []modelChoice{
-	{ID: "claude-fable-5", Name: "claude-fable-5", Desc: "가장 강력 — 긴 작업"},
-	{ID: "claude-opus-5", Name: "claude-opus-5", Desc: "복잡한 코딩·에이전트 작업"},
-	{ID: "claude-opus-4-8", Name: "claude-opus-4-8", Desc: "이전 세대 Opus"},
-	{ID: "claude-sonnet-5", Name: "claude-sonnet-5", Desc: "빠르고 저렴 — 일상 작업"},
-	{ID: "claude-haiku-4-5", Name: "claude-haiku-4-5", Desc: "가장 빠르고 저렴"},
+	{ID: "claude-fable-5-2", Name: "claude-fable-5-2", Desc: "가장 강력 — 긴 작업"},
+	{ID: "claude-opus-5-5", Name: "claude-opus-5-5", Desc: "복잡한 코딩·에이전트 작업"},
+	{ID: "claude-sonnet-5-5", Name: "claude-sonnet-5-5", Desc: "빠르고 저렴 — 일상 작업"},
+	{ID: "claude-haiku-5-5", Name: "claude-haiku-5-5", Desc: "가장 빠르고 저렴"},
 }
 
 // modelChoicesFor returns the picker entries for a provider and whether that
@@ -79,26 +115,71 @@ func modelChoicesFor(providerName string) (choices []modelChoice, allowUnset boo
 		return claudeCLIModels, true
 	case "claude":
 		return claudeAPIModels, false
+	case "codex-cli", "gemini-cli":
+		// Listed at runtime (see choicesFor); unset runs the CLI's own
+		// configured model.
+		return nil, true
 	}
 	return nil, false
 }
 
-// sendModelPicker posts the current model of every provider plus a select
-// menu per provider that has a curated list.
+// choicesFor adds the models an agent CLI reports about itself to the
+// curated list. A CLI that cannot list them still gets its default entry
+// and whatever is set now.
+func choicesFor(p provider.Provider) ([]modelChoice, bool) {
+	choices, allowUnset := modelChoicesFor(p.Name())
+	lister, ok := p.(provider.ModelLister)
+	if !ok {
+		return choices, allowUnset
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	models, err := lister.ListModels(ctx)
+	if err != nil {
+		slog.Warn("listing models failed", "provider", p.Name(), "error", err)
+		return choices, allowUnset
+	}
+	for _, m := range models {
+		choices = append(choices, modelChoice{ID: m.ID, Name: m.ID, Desc: m.Desc})
+	}
+	return choices, allowUnset
+}
+
+// maxMenuOptions is Discord's limit on options in one select menu.
+const maxMenuOptions = 25
+
+// sendModelPicker shows which agent and model this channel uses, with a
+// menu per provider to switch. Like picking an agent in Orca: the choice
+// belongs to the channel, and the conversation carries over.
 func (h *Handler) sendModelPicker(s *discordgo.Session, channelID string) {
+	current := h.router.AgentFor(channelID)
+	sess := h.router.GetSessions().GetOrCreate(channelID)
+	natives := sess.NativeSessions()
+
 	var sb strings.Builder
-	sb.WriteString("**Models**\n")
+	sb.WriteString("**에이전트 · 모델** (이 채널)\n")
+	for _, p := range h.router.GetProviders() {
+		marker := "- "
+		if p.Name() == current {
+			marker = "- ▶ "
+		}
+		line := fmt.Sprintf("%s**%s**: `%s`", marker, agentLabel(p.Name()), displayModel(h.channelModel(channelID, p)))
+		if _, ok := natives[p.Name()]; ok {
+			line += " · 세션 있음"
+		}
+		sb.WriteString(line + "\n")
+	}
+	sb.WriteString("-# 같은 에이전트에서 모델만 바꾸면 같은 세션에서 이어집니다. 다른 에이전트로는 전환만 하고, 맥락까지 넘기려면 `!handoff <모델>`.\n")
 
 	var rows []discordgo.MessageComponent
 	for _, p := range h.router.GetProviders() {
-		current := p.Model()
-		sb.WriteString(fmt.Sprintf("- %s: `%s`\n", p.Name(), displayModel(current)))
-
-		choices, allowUnset := modelChoicesFor(p.Name())
-		if len(choices) == 0 || len(rows) >= 5 {
+		if len(rows) >= 5 {
 			// Discord allows at most 5 action rows per message.
-			continue
+			break
 		}
+		active := p.Name() == current
+		model := h.channelModel(channelID, p)
+		choices, allowUnset := choicesFor(p)
 
 		options := make([]discordgo.SelectMenuOption, 0, len(choices)+2)
 		// Offered only where an unset model means something. On the HTTP
@@ -109,37 +190,50 @@ func (h *Handler) sendModelPicker(s *discordgo.Session, channelID string) {
 				Label:       modelDefaultLabel,
 				Value:       modelDefaultValue,
 				Description: "모델을 지정하지 않고 CLI 설정을 따름",
-				Default:     current == "",
+				Default:     active && model == "",
 			})
 		}
 		known := false
 		for _, c := range choices {
-			if c.ID == current {
+			if len(options) >= maxMenuOptions-1 {
+				break
+			}
+			if c.ID == model {
 				known = true
 			}
 			options = append(options, discordgo.SelectMenuOption{
 				Label:       c.Name,
 				Value:       c.ID,
-				Description: c.Desc,
-				Default:     c.ID == current,
+				Description: truncate(c.Desc, 100),
+				// Only the channel's own agent shows a selection —
+				// a preselected entry on another agent's menu would
+				// read as if that agent were in use.
+				Default: active && c.ID == model,
 			})
 		}
 		// A model set from config or `!model` may not be in the list —
 		// keep it visible so the menu shows what is actually running.
-		if !known && current != "" {
+		if !known && model != "" {
 			options = append(options, discordgo.SelectMenuOption{
-				Label:       current,
-				Value:       current,
+				Label:       model,
+				Value:       model,
 				Description: "현재 설정된 모델",
-				Default:     true,
+				Default:     active,
 			})
 		}
+		if len(options) == 0 {
+			continue
+		}
 
+		placeholder := fmt.Sprintf("%s로 전환…", agentLabel(p.Name()))
+		if active {
+			placeholder = fmt.Sprintf("%s 모델 선택", agentLabel(p.Name()))
+		}
 		rows = append(rows, discordgo.ActionsRow{
 			Components: []discordgo.MessageComponent{
 				discordgo.SelectMenu{
 					CustomID:    modelSelectPrefix + p.Name(),
-					Placeholder: fmt.Sprintf("%s 모델 선택", p.Name()),
+					Placeholder: placeholder,
 					Options:     options,
 				},
 			},
@@ -157,6 +251,16 @@ func (h *Handler) sendModelPicker(s *discordgo.Session, channelID string) {
 		slog.Warn("failed to send model picker", "error", err)
 		s.ChannelMessageSend(channelID, sb.String())
 	}
+}
+
+// truncate shortens s to at most n runes — Discord caps option
+// descriptions at 100 characters and rejects the whole menu past that.
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
 }
 
 // handleModelSelect applies a pick from the model select menu. Returns false
@@ -178,6 +282,23 @@ func (h *Handler) handleModelSelect(s *discordgo.Session, i *discordgo.Interacti
 		model = "" // clear the override; the provider picks for itself
 	}
 
+	if h.needsSessionChoice(i.ChannelID, providerName) {
+		h.respondWith(s, i, h.sessionChoice(i.ChannelID, modeSwitch, providerName, modelSpec(model, true)))
+		return true
+	}
+	text, err := h.switchModel(i.ChannelID, providerName, model, true)
+	if err != nil {
+		h.respondToComponent(s, i, err.Error())
+		return true
+	}
+	h.respondToComponent(s, i, text)
+	return true
+}
+
+// switchModel points channelID at a provider and, if setModel, a model on
+// it. Agents take the model per channel; an API provider has one model
+// for every channel, so setting it there changes it everywhere.
+func (h *Handler) switchModel(channelID, providerName, model string, setModel bool) (string, error) {
 	var target provider.Provider
 	for _, p := range h.router.GetProviders() {
 		if p.Name() == providerName {
@@ -186,14 +307,41 @@ func (h *Handler) handleModelSelect(s *discordgo.Session, i *discordgo.Interacti
 		}
 	}
 	if target == nil {
-		h.respondToComponent(s, i, fmt.Sprintf(h.msgs.ProviderNotFound, providerName))
-		return true
+		return "", fmt.Errorf(h.msgs.ProviderNotFound, providerName)
 	}
 
-	target.SetModel(model)
-	slog.Info("model changed via picker", "provider", providerName, "model", model)
-	h.respondToComponent(s, i, fmt.Sprintf(h.msgs.ModelChanged, providerName, displayModel(model)))
-	return true
+	sess := h.router.GetSessions().GetOrCreate(channelID)
+	previous := h.router.AgentFor(channelID)
+	if isAgent(target) {
+		sess.SetAgentModel(providerName, model, setModel)
+		if previous != providerName {
+			// A plain switch: no context comes along (see MarkSwitched).
+			sess.MarkSwitched(providerName)
+		}
+	} else {
+		if setModel {
+			target.SetModel(model)
+		}
+		sess.SetAgentModel(providerName, "", false)
+	}
+	slog.Info("channel model changed", "channel", channelID, "provider", providerName,
+		"model", model, "set_model", setModel)
+
+	text := fmt.Sprintf("이 채널 → **%s** · `%s`", agentLabel(providerName), displayModel(h.channelModel(channelID, target)))
+	if isAgent(target) {
+		if n, ok := sess.NativeSession(providerName); ok {
+			text += " — 이 채널의 " + agentLabel(providerName) + " 세션 `" + truncate(n.ID, 8) + "…` 을 이어갑니다"
+		} else {
+			text += " — 새 세션으로 시작합니다"
+		}
+		if previous != providerName {
+			text += " (대화는 넘기지 않음 — 넘기려면 `!handoff`)"
+		}
+	}
+	if !isAgent(target) && setModel {
+		text += " (API provider라 모든 채널에 적용)"
+	}
+	return text, nil
 }
 
 // respondToComponent acknowledges a component interaction with a visible

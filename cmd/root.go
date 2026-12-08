@@ -25,8 +25,6 @@ func Execute() {
 		runServe()
 	case "init":
 		runInit()
-	case "permission":
-		runPermission()
 	case "start":
 		runDaemon("start")
 	case "stop":
@@ -35,8 +33,6 @@ func Execute() {
 		runDaemon("restart")
 	case "status":
 		runDaemon("status")
-	case "reload":
-		runDaemon("reload")
 	case "logs":
 		runDaemon("logs")
 	case "doctor":
@@ -61,13 +57,11 @@ Usage:
   pigeon-claw                Run the bot (or setup wizard if not configured)
   pigeon-claw init           Interactive setup wizard
   pigeon-claw serve          Run in foreground
-  pigeon-claw permission     macOS permissions setup only
 
 Daemon:
   pigeon-claw start          Start as background daemon
   pigeon-claw stop           Stop the daemon
   pigeon-claw restart        Restart (stop + start)
-  pigeon-claw reload         Hot reload config (SIGHUP)
   pigeon-claw status         Check if running
   pigeon-claw logs           Tail logs in real-time
 
@@ -78,6 +72,8 @@ Info:
 
 Providers:
   claude-cli    Claude CLI via Max subscription (no API key, recommended)
+  codex-cli     Codex CLI (codex exec, logged-in codex)
+  gemini-cli    Gemini CLI (gemini -p, authenticated gemini)
   claude        Anthropic API (ANTHROPIC_API_KEY)
   openai        OpenAI API (OPENAI_API_KEY)
   gemini        Google Gemini API (GEMINI_API_KEY)
@@ -94,14 +90,22 @@ Environment (.env file or env vars):
   REQUEST_TIMEOUT        Provider timeout (default: 30s)
   EXEC_TIMEOUT           Shell command timeout (default: 60s)
   MAX_TOOL_ITERATIONS    Max tool use loop (default: 10)
+  AGENTS                 Agent CLIs offered for switching: auto, none, or a list (default: auto)
+  CLAUDE_CLI_MODEL       Default claude-cli model
+  CODEX_CLI_MODEL        Default codex-cli model (default: Codex config)
+  GEMINI_CLI_MODEL       Default gemini-cli model (default: Gemini config)
   LOG_LEVEL              debug, info, warn, error (default: info)
 
-Discord Commands:
-  !reset                 Clear channel session
-  !status                Show active provider + message count
-  !provider              Show provider priority with models
-  !model                 List all provider models
-  !model <prov> <model>  Change model at runtime (e.g., !model ollama gemma4:e4b)
+Discord Commands (full list: !help):
+  !model                 Pick this channel's agent and model
+  !claude !codex !gemini Switch this channel's agent (no context carried)
+  !handoff [model]       Hand over to that model with a note from the current agent
+  !session [agent]       Continue one of this machine's sessions
+  !dir [path]            Show or set the channel's working folder
+  !channels              List the channels the bot answers in
+  !channel add <id>      Answer in another channel too (no restart)
+  !status                Agent, sessions, usage, queue
+  !reset / !cancel       Start over / cancel the running request
 
 Config: ~/.pigeon-claw/config (created by init wizard)
 Sessions: ~/.pigeon-claw/sessions/

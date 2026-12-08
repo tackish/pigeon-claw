@@ -46,7 +46,6 @@ type Handler struct {
 	retryMessages   sync.Map // map[messageID]*retryInfo
 	activeRequests  sync.Map // map[channelID]string — content being processed
 	cancelFuncs     sync.Map // map[channelID]context.CancelFunc
-	recordingNames  sync.Map // map[channelID]string — name for current recording
 	mu              sync.RWMutex
 	allowedChannels map[string]bool
 	mentionChannels map[string]bool
@@ -54,16 +53,13 @@ type Handler struct {
 
 	// Gateway redeliveries are dropped here — see eventDedupe.
 	dedupe *eventDedupe
-}
 
-func (h *Handler) UpdateAllowedChannels(channels []string) {
-	allowed := make(map[string]bool)
-	for _, ch := range channels {
-		allowed[ch] = true
-	}
-	h.mu.Lock()
-	h.allowedChannels = allowed
-	h.mu.Unlock()
+	// Latest subscription usage per agent — see usage.go.
+	usage usageTracker
+	// Sessions last offered by !session, by menu value.
+	offered sync.Map
+	// Requests whose failover waits for a session choice, by message ID.
+	failoverPending sync.Map
 }
 
 // channelPolicy reports how this instance treats channelID: whether it is
@@ -84,16 +80,6 @@ func (h *Handler) channelPolicy(channelID string) (allowed, mentionOnly, serves 
 	hasFilter := len(h.allowedChannels) > 0 || len(h.mentionChannels) > 0
 	serves = !hasFilter || allowed || mentionOnly
 	return allowed, mentionOnly, serves
-}
-
-func (h *Handler) UpdateMentionChannels(channels []string) {
-	mention := make(map[string]bool)
-	for _, ch := range channels {
-		mention[ch] = true
-	}
-	h.mu.Lock()
-	h.mentionChannels = mention
-	h.mu.Unlock()
 }
 
 func NewHandler(r *router.Router, allowedChannels, mentionChannels []string, language string) *Handler {
@@ -216,6 +202,10 @@ func (h *Handler) runGuarded(s *discordgo.Session, m *discordgo.MessageCreate) {
 			s.MessageReactionAdd(m.ChannelID, m.ID, "💥")
 		}
 	}()
+	if strings.HasPrefix(m.Content, internalHandoff) {
+		h.runHandoff(s, m)
+		return
+	}
 	h.processRequest(s, m)
 }
 
@@ -374,6 +364,17 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 		return
 	}
 
+	// Failover stopped at an agent whose session the channel hasn't
+	// chosen: ask, and rerun the message once the user picks.
+	if result.Error && result.NeedsSession != "" {
+		s.MessageReactionAdd(m.ChannelID, m.ID, "⏸️")
+		h.failoverPending.Store(m.ID, &retryInfo{channelID: m.ChannelID, content: m.Content, attachments: m.Attachments})
+		if _, err := s.ChannelMessageSendComplex(m.ChannelID, h.sessionChoice(m.ChannelID, modeFailover, result.NeedsSession, m.ID)); err != nil {
+			slog.Warn("failed to ask for a failover session", "error", err)
+		}
+		return
+	}
+
 	// Error case: send error message with 🔄 for retry
 	if result.Error {
 		s.MessageReactionAdd(m.ChannelID, m.ID, "❌")
@@ -409,11 +410,12 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	if result.Text != "" && !streamed {
 		h.sendLongMessage(s, m.ChannelID, result.Text)
 	}
+	posted := h.sendFiles(s, m.ChannelID, result.Files)
 
 	// Close with what the request actually did — elapsed time, cost, and
 	// the tools that ran — so a reply never just stops.
-	delivered := streamed || result.Text != "" || result.ImageData != nil
-	s.ChannelMessageSend(m.ChannelID, requestSummary(result, time.Since(startTime), delivered))
+	delivered := streamed || result.Text != "" || result.ImageData != nil || posted > 0
+	h.sendSummary(s, m.ChannelID, result, requestSummary(result, time.Since(startTime), delivered))
 
 	// Status emoji based on what happened
 	switch {
@@ -488,34 +490,9 @@ func (h *Handler) handleBuiltinCommand(s *discordgo.Session, m *discordgo.Messag
 		s.ChannelMessageSend(m.ChannelID, h.msgs.Help)
 		return true
 
-	case content == "!recording" || strings.HasPrefix(content, "!recording "):
-		nameArg := strings.TrimSpace(strings.TrimPrefix(content, "!recording"))
-		if err := obsStartRecording(); err != nil {
-			s.ChannelMessageSend(m.ChannelID, fmt.Sprintf("-# ❌ OBS 녹화 시작 실패: %s", err))
-			return true
-		}
-		if nameArg != "" {
-			h.recordingNames.Store(m.ChannelID, nameArg)
-			s.ChannelMessageSend(m.ChannelID, fmt.Sprintf("-# 🔴 OBS 녹화 시작: `%s`", nameArg))
-		} else {
-			h.recordingNames.Delete(m.ChannelID)
-			s.ChannelMessageSend(m.ChannelID, "-# 🔴 OBS 녹화 시작")
-		}
-		return true
-
-	case content == "!stop-recording" || strings.HasPrefix(content, "!stop-recording "):
-		folderArg := strings.TrimSpace(strings.TrimPrefix(content, "!stop-recording"))
-		h.handleStopRecording(s, m.ChannelID, folderArg)
-		return true
-
 	case content == "!reset":
 		h.router.GetSessions().Reset(m.ChannelID)
 		s.ChannelMessageSend(m.ChannelID, h.msgs.SessionReset)
-		return true
-
-	case content == "!restart":
-		s.ChannelMessageSend(m.ChannelID, "-# 재시작 중...")
-		go h.restartProcess(m.ChannelID)
 		return true
 
 	case content == "!update":
@@ -540,7 +517,7 @@ func (h *Handler) handleBuiltinCommand(s *discordgo.Session, m *discordgo.Messag
 		}
 		return true
 
-	case content == "!status" || content == "!debug":
+	case content == "!status":
 		h.sendStatus(s, m.ChannelID)
 		return true
 
@@ -548,22 +525,47 @@ func (h *Handler) handleBuiltinCommand(s *discordgo.Session, m *discordgo.Messag
 		h.sendModelPicker(s, m.ChannelID)
 		return true
 
+	case agentShortcuts[content] != "":
+		h.requestSwitch(s, m.ChannelID, agentShortcuts[content], "", false)
+		return true
+
+	case content == "!session" || strings.HasPrefix(content, "!session "):
+		h.sendSessionPicker(s, m.ChannelID, strings.TrimSpace(strings.TrimPrefix(content, "!session")))
+		return true
+
+	case content == "!handoff" || strings.HasPrefix(content, "!handoff "):
+		h.requestHandoff(s, m.ChannelID, strings.TrimSpace(strings.TrimPrefix(content, "!handoff")))
+		return true
+
+	case content == "!channels":
+		h.sendChannelList(s, m.ChannelID)
+		return true
+
+	case content == "!channel" || strings.HasPrefix(content, "!channel "):
+		h.handleChannel(s, m.ChannelID, strings.TrimSpace(strings.TrimPrefix(content, "!channel")))
+		return true
+
+	case content == "!dir" || strings.HasPrefix(content, "!dir "):
+		h.handleDir(s, m.ChannelID, strings.TrimSpace(strings.TrimPrefix(content, "!dir")))
+		return true
+
 	case strings.HasPrefix(content, "!model "):
+		// !model <provider>           — switch agent, keep its model
+		// !model <provider> <model>   — switch and set the model
+		// !model <provider> default   — switch and clear the model
 		args := strings.Fields(content[7:])
-		if len(args) < 2 {
+		if len(args) < 1 || len(args) > 2 {
 			s.ChannelMessageSend(m.ChannelID, h.msgs.ModelUsage)
 			return true
 		}
-		providerName := args[0]
-		modelName := args[1]
-		for _, p := range h.router.GetProviders() {
-			if p.Name() == providerName {
-				p.SetModel(modelName)
-				s.ChannelMessageSend(m.ChannelID, fmt.Sprintf(h.msgs.ModelChanged, providerName, modelName))
-				return true
+		model, setModel := "", false
+		if len(args) == 2 {
+			model, setModel = args[1], true
+			if model == "default" {
+				model = ""
 			}
 		}
-		s.ChannelMessageSend(m.ChannelID, fmt.Sprintf(h.msgs.ProviderNotFound, providerName))
+		h.requestSwitch(s, m.ChannelID, resolveAgent(args[0]), model, setModel)
 		return true
 	}
 
@@ -729,37 +731,57 @@ func (h *Handler) OnReactionAdd(s *discordgo.Session, r *discordgo.MessageReacti
 	}}, false)
 }
 
+var agentChoices = []*discordgo.ApplicationCommandOptionChoice{
+	{Name: "claude", Value: "claude"},
+	{Name: "codex", Value: "codex"},
+	{Name: "gemini", Value: "gemini"},
+}
+
 var slashCommands = []*discordgo.ApplicationCommand{
 	{Name: "help", Description: "Show available commands"},
 	{Name: "reset", Description: "Reset current channel session"},
 	{Name: "cancel", Description: "Cancel the current request"},
-	{Name: "restart", Description: "Restart bot (includes update check)"},
 	{Name: "update", Description: "Update pigeon-claw to the latest release and restart"},
 	{Name: "status", Description: "Show providers, models, queue and last error"},
-	{Name: "model", Description: "Pick a model from a dropdown"},
+	{Name: "model", Description: "Pick this channel's agent and model"},
+	{Name: "claude", Description: "Switch this channel to Claude Code"},
+	{Name: "codex", Description: "Switch this channel to Codex"},
+	{Name: "gemini", Description: "Switch this channel to Gemini CLI"},
 	{
-		Name:        "recording",
-		Description: "Start OBS recording",
-		Options: []*discordgo.ApplicationCommandOption{
-			{
-				Type:        discordgo.ApplicationCommandOptionString,
-				Name:        "name",
-				Description: "File name (without extension)",
-				Required:    false,
-			},
-		},
+		Name:        "session",
+		Description: "Continue one of this machine's Claude/Codex sessions here",
+		Options: []*discordgo.ApplicationCommandOption{{
+			Type: discordgo.ApplicationCommandOptionString, Name: "agent",
+			Description: "Only set this agent's session, without switching",
+			Choices:     agentChoices,
+		}},
 	},
 	{
-		Name:        "stop-recording",
-		Description: "Stop OBS recording and optionally move to a folder",
-		Options: []*discordgo.ApplicationCommandOption{
-			{
-				Type:        discordgo.ApplicationCommandOptionString,
-				Name:        "folder",
-				Description: "Subfolder under OBS recording directory",
-				Required:    false,
-			},
-		},
+		Name:        "handoff",
+		Description: "Hand over to another model, with a note from the current agent",
+		Options: []*discordgo.ApplicationCommandOption{{
+			Type: discordgo.ApplicationCommandOptionString, Name: "model",
+			Description: "Model to hand over to (e.g. gpt-5.5, or codex). Empty: pick from a menu",
+		}},
+	},
+	{Name: "channels", Description: "List the channels this bot answers in"},
+	{
+		Name:        "channel",
+		Description: "List, add or remove the channels this bot answers in",
+		Options: []*discordgo.ApplicationCommandOption{{
+			Type: discordgo.ApplicationCommandOptionString, Name: "args",
+			Description: "add <channel id> [mention] | remove <channel id> — empty lists them",
+		}},
+	},
+	{
+		Name:        "dir",
+		Description: "Show or set the folder this channel's agents work in",
+		Options: []*discordgo.ApplicationCommandOption{{
+			Type:        discordgo.ApplicationCommandOptionString,
+			Name:        "path",
+			Description: "Absolute path or ~/...",
+			Required:    false,
+		}},
 	},
 }
 
@@ -808,7 +830,8 @@ func (h *Handler) OnInteraction(s *discordgo.Session, i *discordgo.InteractionCr
 	// not go through the deferred-ephemeral path below, which would leave
 	// the click unacknowledged.
 	if i.Type == discordgo.InteractionMessageComponent {
-		if !h.handleModelSelect(s, i) {
+		if !h.handleModelSelect(s, i) && !h.handleSwitchButton(s, i) && !h.handleSessionSelect(s, i) &&
+			!h.handleTargetSelect(s, i) && !h.handleHandoffButton(s, i) && !h.handleHandoffSelect(s, i) {
 			// An unanswered interaction shows the user a red "This
 			// interaction failed", so answer even when we don't know it.
 			slog.Warn("unhandled component interaction", "custom_id", i.MessageComponentData().CustomID)
