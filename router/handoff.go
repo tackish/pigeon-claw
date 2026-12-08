@@ -207,7 +207,7 @@ func (r *Router) WriteHandoff(ctx context.Context, channelID, target string, onS
 		OnStatus:     onStatus,
 		Message:      withHandoff(sess.Between(native.Synced, 0), handoffPrompt(target), false),
 	}
-	cctx, cancel := r.withTimeout(ctx)
+	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	resp, err := sa.SendWithSession(cctx, req)
 	if err != nil || resp == nil || resp.Content == "" {

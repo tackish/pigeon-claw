@@ -245,8 +245,9 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	var lastStatus string
 	var cliPID string // display string, e.g. "🚀 CLI started (PID 2762)"
 	var lastActivity time.Time
-	var toolRunning bool     // true while a Bash/Read/Edit tool is executing
-	var streamedResults bool // true once turn results were sent via TURN_RESULT
+	var toolRunning bool      // true while a Bash/Read/Edit tool is executing
+	var streamedResults bool  // true once turn results were sent via TURN_RESULT
+	var tasks []provider.Task // sub-agents and background jobs running now
 	var statusMu sync.Mutex
 
 	// Create initial status message
@@ -276,12 +277,20 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 				}
 				if !lastActivity.IsZero() {
 					idle := time.Since(lastActivity).Truncate(time.Second)
-					if toolRunning {
+					switch {
+					case len(tasks) > 0:
+						// Sub-agents report on their own lines below.
+					case toolRunning:
 						text += fmt.Sprintf(" | tool 실행 중 %s", idle)
-					} else if idle > 20*time.Second {
+					case idle > 20*time.Second:
 						text += fmt.Sprintf(" | CLI 응답 대기 %s", idle)
 					}
+					if idle > 10*time.Minute && len(tasks) == 0 {
+						// No time limit stops a run; say how to.
+						text += " — 멈춘 것 같으면 `!cancel`"
+					}
 				}
+				text += formatTasks(tasks)
 				if statusMsgID != "" {
 					s.ChannelMessageEdit(m.ChannelID, statusMsgID, text)
 				}
@@ -314,6 +323,12 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 		statusMu.Lock()
 		defer statusMu.Unlock()
 
+		if t, ok := provider.DecodeTasks(status); ok {
+			tasks = t
+			lastActivity = time.Now()
+			return
+		}
+
 		// Capture PID from CLI start event, e.g. "🚀 CLI started (PID 2762)"
 		if strings.HasPrefix(status, "🚀 CLI started") {
 			cliPID = status
@@ -337,6 +352,8 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 			text += fmt.Sprintf(" | %s", cliPID)
 		}
 		text += fmt.Sprintf("\n-# %s", status)
+		// Keep the sub-agent list: this edit replaces the ticker's.
+		text += formatTasks(tasks)
 		if statusMsgID != "" {
 			s.ChannelMessageEdit(m.ChannelID, statusMsgID, text)
 		}

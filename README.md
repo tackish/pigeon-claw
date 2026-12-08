@@ -234,6 +234,19 @@ pigeon-claw does not choose a folder. A session already knows the repo it works 
 
 Agents get a `$PIGEON_OUTBOX` folder; anything saved there (e.g. `screencapture -x "$PIGEON_OUTBOX/screen.png"`) is posted to the chat with the reply. The default prompt tells agents to do this on their own. Images a reply names that the run created are posted too, so sessions attached with `!session` work without the prompt.
 
+### Long-running work and sub-agents
+
+Agent runs have no time limit; `!cancel` stops one. While a run is going, the status message lists its sub-agents and background jobs — what each is, what it is doing now, how long it has run and how many tools it used:
+
+```
+⏳ 12m40s 경과
+🧵 서브에이전트 2개 · 백그라운드 2개
+├ general-purpose · 실험 A — Running make test (8m2s, tool 14)
+└ general-purpose · 실험 B — Reading results.csv (7m55s, tool 9)
+```
+
+When Claude Code sends sub-agents or commands to the background, the run stays open after its first answer until they all finish. Each one that ends is reported to the agent, which takes in the result and answers again — that answer is posted like any other. You can keep writing meanwhile; your messages reach the same run. Codex runs its sub-agents within the turn and reports when it is done.
+
 ### Usage limits
 
 pigeon-claw reads every agent's subscription usage at start and every 5 minutes — `claude -p /usage` (answered locally, no model turn) and the rate limits Codex records in its session files — and after each reply. It is shown in the bot's Discord status, on the last line under every reply, in `!model`, `!status` and `!usage`. When an agent crosses 80%, 90% or 95% of a window, that reply says so once and offers buttons to hand over to — or just switch to — the agent with the most room left (agents whose usage is known come first). **다시 묻지 않기** turns the warnings off for good (`USAGE_WARNINGS=off` in the config); `!usage warn on` brings them back.
@@ -264,7 +277,7 @@ Run `pigeon-claw -h` for the full list.
 | `USAGE_WARNINGS` | No | on | `off` stops the usage warnings under replies (usage is still shown) |
 | `MENTION_CHANNELS` | No | - | Channels that respond only to @mentions |
 | `SYSTEM_PROMPT_FILE` | No | `~/.pigeon-claw/prompt.md` | Custom prompt file path |
-| `REQUEST_TIMEOUT` | No | `30s` | Provider timeout |
+| `REQUEST_TIMEOUT` | No | `30s` | Timeout for API providers. Agent CLI runs (Claude Code, Codex, Gemini CLI) have no time limit — `!cancel` stops one |
 | `EXEC_TIMEOUT` | No | `60s` | Shell command timeout |
 | `MAX_TOOL_ITERATIONS` | No | `10` | Max tool use loop iterations |
 | `MAX_TOOL_OUTPUT` | No | `4000` | Max tool result length (chars) |

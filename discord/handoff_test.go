@@ -1,6 +1,11 @@
 package discord
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/tackish/pigeon-claw/provider"
+)
 
 func TestAgentForModelName(t *testing.T) {
 	for model, want := range map[string]string{
@@ -30,5 +35,20 @@ func TestSetChannelsAppliesLive(t *testing.T) {
 	}
 	if h.SetChannels([]string{"1"}, []string{"2"}) {
 		t.Fatal("same lists reported as a change")
+	}
+}
+
+func TestFormatTasks(t *testing.T) {
+	got := formatTasks([]provider.Task{
+		{ID: "a", Kind: "agent", Agent: "general-purpose", Description: "experiment A", Activity: "Running make test", Tools: 5, Background: true},
+		{ID: "b", Kind: "shell", Description: "npm test", Background: true},
+	})
+	for _, want := range []string{"서브에이전트 1개", "명령 1개", "백그라운드 2개", "general-purpose · experiment A — Running make test", "tool 5", "└ 명령 · npm test"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if formatTasks(nil) != "" {
+		t.Error("no tasks, no lines")
 	}
 }

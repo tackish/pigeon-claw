@@ -406,7 +406,8 @@ func (r *Router) InFailover(name string) bool {
 	return false
 }
 
-// withTimeout wraps context with timeout. If timeout is 0, returns parent ctx as-is (no timeout).
+// withTimeout wraps context with REQUEST_TIMEOUT, for API providers. Agent
+// runs have no time limit (see runAgent). 0 means no timeout.
 func (r *Router) withTimeout(parent context.Context) (context.Context, context.CancelFunc) {
 	if r.timeout <= 0 {
 		return context.WithCancel(parent)
@@ -521,7 +522,9 @@ func (r *Router) runAgent(
 	slog.Info("agent call", "agent", name, "model", req.Model, "session_id", req.SessionID,
 		"resume", resume, "images", len(req.Images))
 
-	ctx, cancel := r.withTimeout(parentCtx)
+	// No time limit: an agent's run lasts as long as its work does —
+	// sub-agents and background jobs included. Only !cancel stops it.
+	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
 	resp, err := sa.SendWithSession(ctx, req)
 
@@ -535,7 +538,7 @@ func (r *Router) runAgent(
 		req.KeepPrompt = false
 		req.Message = withHandoffNote(note, withHandoff(sess.Between(0, userSeq), content, true))
 
-		ctx2, cancel2 := r.withTimeout(parentCtx)
+		ctx2, cancel2 := context.WithCancel(parentCtx)
 		defer cancel2()
 		resp, err = sa.SendWithSession(ctx2, req)
 	}

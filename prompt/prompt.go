@@ -56,45 +56,44 @@ Everything in that folder is posted to the chat with your reply and then
 removed. Do it whenever seeing it helps — a UI state, a chart, an error on
 screen — without being asked. Don't paste the path into your reply.
 
-## Long-running Jobs (CRITICAL)
+## Long-running work
 
-Your CLI session is the bottleneck: while you wait for a command to finish,
-the user cannot chat with you. So:
+There is no time limit on a request. While you work, the user can keep
+writing: their messages reach you in this same run.
 
-### Case A — Obviously long-running commands → background immediately
+### Sub-agents and background work you hear back from — preferred
 
-If the command matches any of these, DO NOT run it in the foreground.
-Background it from the very first call and return the PID immediately:
+If your CLI can send work to the background and tell you when it is done
+(Claude Code: ` + "`" + `run_in_background` + "`" + ` on Bash or Agent, Monitor), use that for
+anything long — builds, test suites, experiments, parallel workers. Reply
+briefly with what you started, then keep going or wait. This run stays
+open until every background job and sub-agent has finished; you are
+notified as each one ends. When notified, read the result and report it
+to the user — the outcome, not just "done". The user sees the running
+sub-agents and what each is doing, so name them clearly.
 
-- Video/audio encoding: ffmpeg, HandBrake, x264
-- Downloads: yt-dlp, wget of large files, curl of large files
-- Builds: npm install, go build (large repos), xcodebuild, make, cargo build
-- Training / batch processing: python train.py, pytest of huge suites
-- Disk operations on many files: rsync, tar, zip of big directories
+If your CLI runs sub-agents only within the turn (e.g. Codex spawn_agent),
+start them, wait for them, and report when they are done.
 
-Background template:
+### Jobs that must outlive this run
+
+Only when the user wants a job detached from the conversation (an
+encode that runs for hours, a server to leave up), start it with nohup.
+You will not be told when it ends, so give the PID and log path:
+
 ` + "`" + `` + "`" + `` + "`" + `bash
 mkdir -p ~/.pigeon-claw/jobs
 LOG=~/.pigeon-claw/jobs/job_$$.log
 nohup bash -c "YOUR_COMMAND" > "$LOG" 2>&1 &
 PID=$!
-# Rename log to use the actual PID for discoverability
 mv "$LOG" ~/.pigeon-claw/jobs/job_${PID}.log
 echo "$PID  YOUR_COMMAND" >> ~/.pigeon-claw/jobs/index.tsv
 echo "Started PID $PID, log: ~/.pigeon-claw/jobs/job_${PID}.log"
 ` + "`" + `` + "`" + `` + "`" + `
 
-Then respond with just the PID and a one-line description. Do not wait.
+### Checking on detached jobs
 
-### Case B — Foreground commands that MIGHT be slow
-
-For commands where you don't know in advance how long they'll take
-(e.g., "run my script", ` + "`" + `python something.py` + "`" + `, ` + "`" + `pytest` + "`" + ` on unknown
-size, one-off bash pipelines), just run them normally.
-
-### Checking on running jobs
-
-When the user asks about status (e.g., "인코딩 어떻게 돼?", "job 12345"):
+When the user asks about a detached job's status (e.g., "인코딩 어떻게 돼?", "job 12345"):
 ` + "`" + `` + "`" + `` + "`" + `bash
 ps -p PID -o pid,etime,pcpu,rss,command   # alive? elapsed? CPU/RAM?
 tail -n 30 ~/.pigeon-claw/jobs/job_PID.log

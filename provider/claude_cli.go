@@ -11,7 +11,9 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
+	"time"
 )
 
 type ClaudeCLI struct {
@@ -33,16 +35,19 @@ func NewClaudeCLI(model, fallback string) *ClaudeCLI {
 // stream-json, whose stdin stays open so additional user messages can
 // be injected while it works.
 //
-// stdin closes as soon as the first result event arrives: a response
-// means the request is complete. The CLI never exits on its own while
-// stdin is open, and idle-stream events (hook_started, rate_limit_event,
-// task_notification, ...) keep arriving after a result, so any
-// "wait for quiet" heuristic ends up cancelled forever. Closing eagerly
-// is safe for messages steered before the result: they were either
-// merged into the running turn and answered by it, or are still
-// buffered in the pipe — the CLI drains and answers them before
-// exiting on EOF (verified against claude CLI 2.1.172). Messages
-// arriving after the close start a fresh request via --resume.
+// stdin closes once a result event arrives and no background work is
+// left: a response means the request is complete. The CLI never exits on
+// its own while stdin is open, and idle-stream events keep arriving after
+// a result, so "wait for quiet" never ends — what decides is the list of
+// background tasks the CLI reports. While sub-agents or jobs it sent to
+// the background still run, stdin stays open: when one finishes the CLI
+// starts a turn by itself to take in the result, and that turn's answer
+// is delivered like any other. Closing is safe for messages steered
+// before the result: they were either merged into the running turn and
+// answered by it, or are still buffered in the pipe — the CLI drains and
+// answers them before exiting on EOF (verified against claude CLI
+// 2.1.172). Messages arriving after the close start a fresh request via
+// --resume.
 type steerSession struct {
 	mu     sync.Mutex
 	stdin  io.WriteCloser
@@ -305,6 +310,22 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 1024*1024), 1024*1024) // 1MB buffer
 
+	// Sub-agents and background jobs, shown to the user and deciding when
+	// the run may end (see steerSession).
+	tasks := newTaskTracker(onStatus)
+	var turns atomic.Int64 // turns started; a pending close checks it
+	waiting := false       // a result is out, background work is not
+	closeIfIdle := func() {
+		// The last background job finished: the CLI should start a turn
+		// to report it. If none starts, end the run anyway.
+		gen := turns.Load()
+		time.AfterFunc(2*time.Minute, func() {
+			if turns.Load() == gen {
+				ss.shutdown()
+			}
+		})
+	}
+
 	for scanner.Scan() {
 		line := scanner.Text()
 		if line == "" {
@@ -312,9 +333,11 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 		}
 
 		var event struct {
-			Type    string `json:"type"`
-			Content string `json:"content"`
-			Message struct {
+			Type string `json:"type"`
+			// Set on events from inside a sub-agent.
+			ParentToolUseID string `json:"parent_tool_use_id"`
+			Content         string `json:"content"`
+			Message         struct {
 				Model   string `json:"model"`
 				Content []struct {
 					Type  string          `json:"type"`
@@ -345,6 +368,11 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 		}
 
 		switch event.Type {
+		case "system":
+			if tasks.handleClaude([]byte(line)) && ss != nil && waiting && tasks.pendingBackground() == 0 {
+				waiting = false
+				closeIfIdle()
+			}
 		case "rate_limit_event":
 			for _, l := range parseClaudeRateLimit(event.RateLimitInfo) {
 				limits[l.Window] = l
@@ -353,8 +381,15 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 			// The model that actually answered — which is not necessarily
 			// the configured one, since the CLI picks its own default when
 			// none is pinned and may switch to the fallback mid-run.
-			if event.Message.Model != "" {
+			if event.Message.Model != "" && event.ParentToolUseID == "" {
 				runModel = event.Message.Model
+			}
+			if event.ParentToolUseID == "" {
+				turns.Add(1)
+			}
+			sub := ""
+			if event.ParentToolUseID != "" {
+				sub = "🧵 "
 			}
 
 			// Parse tool_use from message.content array
@@ -381,7 +416,7 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 					}
 					// Prefix with TOOL_START: so handler knows a tool is running
 					// and can pause idle-timeout checks.
-					onStatus(fmt.Sprintf("TOOL_START:🔧 %s", detail))
+					onStatus(fmt.Sprintf("TOOL_START:%s🔧 %s", sub, detail))
 					reported = true
 				} else if block.Type == "text" && block.Text != "" && onStatus != nil {
 					onStatus("✍ writing...")
@@ -425,11 +460,21 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 					onStatus("TURN_RESULT:" + event.ResultText)
 				}
 			}
+			tasks.endTurn()
 			if ss != nil {
-				// A response is out — the request is complete. Close
-				// stdin now; buffered steered messages still drain and
-				// stream their own results before the CLI exits.
-				ss.shutdown()
+				if n := tasks.pendingBackground(); n > 0 {
+					// The agent is waiting on background work: keep
+					// the run open so it hears back and reports.
+					waiting = true
+					if onStatus != nil {
+						onStatus(fmt.Sprintf("⏳ 백그라운드 작업 %d개 진행 중 — 끝나면 에이전트가 이어서 보고합니다", n))
+					}
+				} else {
+					// A response is out — the request is complete.
+					// Close stdin now; buffered steered messages still
+					// drain and stream their own results before exit.
+					ss.shutdown()
+				}
 			}
 		default:
 			if event.Content != "" {

@@ -152,6 +152,7 @@ type codexStream struct {
 	usage    TokenUsage
 	tools    toolCounter
 	fatal    string
+	tasks    *taskTracker // sub-agents (spawn_agent), shown while they run
 }
 
 type codexEvent struct {
@@ -188,6 +189,20 @@ func (p *codexStream) status(s string) {
 func (p *codexStream) handle(line []byte) {
 	var ev codexEvent
 	if json.Unmarshal(line, &ev) != nil {
+		return
+	}
+	if ev.Item.Type == "collab_tool_call" && (ev.Type == "item.started" || ev.Type == "item.completed") {
+		var raw struct {
+			Item json.RawMessage `json:"item"`
+		}
+		json.Unmarshal(line, &raw)
+		if p.tasks == nil {
+			p.tasks = newTaskTracker(p.onStatus)
+		}
+		p.tasks.handleCodex(raw.Item, ev.Type == "item.completed")
+		if ev.Type == "item.completed" {
+			p.tools.add("sub-agent")
+		}
 		return
 	}
 	switch ev.Type {
