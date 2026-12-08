@@ -148,7 +148,8 @@ func codexArgs(sessionID, model string, images []string) []string {
 type codexStream struct {
 	onStatus StatusCallback
 	threadID string
-	answer   string // last agent message — Codex's final reply
+	answer   string   // last agent message — Codex's final reply
+	said     []string // every agent message, each posted as it arrives
 	usage    TokenUsage
 	tools    toolCounter
 	fatal    string
@@ -226,6 +227,11 @@ func (p *codexStream) handle(line []byte) {
 		case "agent_message":
 			if strings.TrimSpace(ev.Item.Text) != "" {
 				p.answer = ev.Item.Text
+				p.said = append(p.said, ev.Item.Text)
+				// Codex talks mid-turn (progress, answers to questions)
+				// while it keeps working — often for many minutes on
+				// sub-agents. Post each message now, not at turn end.
+				p.status("TURN_RESULT:" + ev.Item.Text)
 			}
 			p.status("✍ writing...")
 		case "command_execution":
@@ -257,8 +263,13 @@ func (p *codexStream) handle(line []byte) {
 }
 
 func (p *codexStream) response() *Response {
+	content := p.answer
+	if p.onStatus != nil {
+		// Every message was posted; the record keeps all of them.
+		content = strings.Join(p.said, "\n\n")
+	}
 	return &Response{
-		Content:   p.answer,
+		Content:   content,
 		Usage:     p.usage,
 		ToolsRun:  p.tools.list,
 		SessionID: p.threadID,

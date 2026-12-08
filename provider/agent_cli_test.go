@@ -27,8 +27,21 @@ func TestCodexStreamParsesARun(t *testing.T) {
 	if resp.SessionID != "00000000-0000-4000-8000-000000000001" {
 		t.Fatalf("SessionID = %q, want the thread id", resp.SessionID)
 	}
-	if resp.Content != "PONG" {
-		t.Fatalf("Content = %q, want the last agent message", resp.Content)
+	// Each message is posted as it arrives; the record keeps them all.
+	if resp.Content != "Let me check.\n\nPONG" {
+		t.Fatalf("Content = %q, want every agent message", resp.Content)
+	}
+	var posted []string
+	for _, s := range statuses {
+		if strings.HasPrefix(s, "TURN_RESULT:") {
+			posted = append(posted, strings.TrimPrefix(s, "TURN_RESULT:"))
+		}
+	}
+	if strings.Join(posted, "|") != "Let me check.|PONG" {
+		t.Fatalf("posted mid-turn = %q", posted)
+	}
+	if (&codexStream{answer: "PONG", said: []string{"a", "PONG"}}).response().Content != "PONG" {
+		t.Fatal("without a status callback only the final answer is the reply")
 	}
 	if p.fatal != "" {
 		t.Fatalf("a warning item must not fail the run: %q", p.fatal)
