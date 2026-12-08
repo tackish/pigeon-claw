@@ -35,7 +35,7 @@ func (h *Handler) sendStatus(s *discordgo.Session, channelID string) {
 	agent := h.router.AgentFor(channelID)
 	for _, p := range h.router.GetProviders() {
 		if p.Name() == agent {
-			fmt.Fprintf(&sb, "- Agent: **%s** · `%s`\n", agentLabel(agent), displayModel(h.channelModel(channelID, p)))
+			fmt.Fprintf(&sb, "- Agent: **%s** · `%s`\n", agentLabel(agent), h.modelName(channelID, p))
 		}
 	}
 	fmt.Fprintf(&sb, "- 대화 기록: %d개\n", sess.LastSeq())
@@ -79,7 +79,7 @@ func (h *Handler) sendStatus(s *discordgo.Session, channelID string) {
 		if p.Name() == active {
 			marker = " ← 마지막 응답"
 		}
-		fmt.Fprintf(&sb, "%d. %s (`%s`)%s\n", n, p.Name(), displayModel(h.channelModel(channelID, p)), marker)
+		fmt.Fprintf(&sb, "%d. %s (`%s`)%s\n", n, p.Name(), h.modelName(channelID, p), marker)
 	}
 	if len(switchOnly) > 0 {
 		fmt.Fprintf(&sb, "- 전환 전용: %s\n", strings.Join(switchOnly, ", "))

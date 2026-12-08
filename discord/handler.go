@@ -415,7 +415,7 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	// Close with what the request actually did — elapsed time, cost, and
 	// the tools that ran — so a reply never just stops.
 	delivered := streamed || result.Text != "" || result.ImageData != nil || posted > 0
-	h.sendSummary(s, m.ChannelID, result, requestSummary(result, time.Since(startTime), delivered))
+	h.sendSummary(s, m.ChannelID, result, time.Since(startTime), delivered)
 
 	// Status emoji based on what happened
 	switch {
@@ -525,8 +525,10 @@ func (h *Handler) handleBuiltinCommand(s *discordgo.Session, m *discordgo.Messag
 		h.sendModelPicker(s, m.ChannelID)
 		return true
 
-	case agentShortcuts[content] != "":
-		h.requestSwitch(s, m.ChannelID, agentShortcuts[content], "", false)
+	case agentShortcuts[strings.Fields(content + " x")[0]] != "":
+		// !codex — switch, keeping Codex's model in this channel
+		// !codex gpt-5.5 — switch and set the model
+		h.requestAgentShortcut(s, m.ChannelID, content)
 		return true
 
 	case content == "!session" || strings.HasPrefix(content, "!session "):
@@ -535,6 +537,10 @@ func (h *Handler) handleBuiltinCommand(s *discordgo.Session, m *discordgo.Messag
 
 	case content == "!handoff" || strings.HasPrefix(content, "!handoff "):
 		h.requestHandoff(s, m.ChannelID, strings.TrimSpace(strings.TrimPrefix(content, "!handoff")))
+		return true
+
+	case content == "!usage":
+		h.sendUsage(s, m.ChannelID)
 		return true
 
 	case content == "!channels":
@@ -550,22 +556,11 @@ func (h *Handler) handleBuiltinCommand(s *discordgo.Session, m *discordgo.Messag
 		return true
 
 	case strings.HasPrefix(content, "!model "):
-		// !model <provider>           — switch agent, keep its model
-		// !model <provider> <model>   — switch and set the model
-		// !model <provider> default   — switch and clear the model
-		args := strings.Fields(content[7:])
-		if len(args) < 1 || len(args) > 2 {
-			s.ChannelMessageSend(m.ChannelID, h.msgs.ModelUsage)
-			return true
-		}
-		model, setModel := "", false
-		if len(args) == 2 {
-			model, setModel = args[1], true
-			if model == "default" {
-				model = ""
-			}
-		}
-		h.requestSwitch(s, m.ChannelID, resolveAgent(args[0]), model, setModel)
+		// !model <model>             — switch to the agent that runs it
+		// !model <agent>             — switch, keep the agent's model
+		// !model <agent> <model>     — switch and set the model
+		// !model <agent> default     — switch and clear the model
+		h.requestModelCommand(s, m.ChannelID, strings.Fields(content[7:]))
 		return true
 	}
 
@@ -737,16 +732,22 @@ var agentChoices = []*discordgo.ApplicationCommandOptionChoice{
 	{Name: "gemini", Value: "gemini"},
 }
 
+func modelOption(desc string) []*discordgo.ApplicationCommandOption {
+	return []*discordgo.ApplicationCommandOption{{
+		Type: discordgo.ApplicationCommandOptionString, Name: "model", Description: desc,
+	}}
+}
+
 var slashCommands = []*discordgo.ApplicationCommand{
 	{Name: "help", Description: "Show available commands"},
 	{Name: "reset", Description: "Reset current channel session"},
 	{Name: "cancel", Description: "Cancel the current request"},
 	{Name: "update", Description: "Update pigeon-claw to the latest release and restart"},
 	{Name: "status", Description: "Show providers, models, queue and last error"},
-	{Name: "model", Description: "Pick this channel's agent and model"},
-	{Name: "claude", Description: "Switch this channel to Claude Code"},
-	{Name: "codex", Description: "Switch this channel to Codex"},
-	{Name: "gemini", Description: "Switch this channel to Gemini CLI"},
+	{Name: "model", Description: "Pick this channel's agent and model", Options: modelOption("Model to switch to (empty: pick from a menu)")},
+	{Name: "claude", Description: "Switch this channel to Claude Code", Options: modelOption("Claude model (empty: keep this channel's)")},
+	{Name: "codex", Description: "Switch this channel to Codex", Options: modelOption("Codex model (empty: keep this channel's)")},
+	{Name: "gemini", Description: "Switch this channel to Gemini CLI", Options: modelOption("Gemini model (empty: keep this channel's)")},
 	{
 		Name:        "session",
 		Description: "Continue one of this machine's Claude/Codex sessions here",
@@ -765,6 +766,7 @@ var slashCommands = []*discordgo.ApplicationCommand{
 		}},
 	},
 	{Name: "channels", Description: "List the channels this bot answers in"},
+	{Name: "usage", Description: "Show every agent's subscription usage now"},
 	{
 		Name:        "channel",
 		Description: "List, add or remove the channels this bot answers in",

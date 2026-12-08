@@ -8,8 +8,8 @@ import (
 	"github.com/tackish/pigeon-claw/router"
 )
 
-func TestRequestSummaryIncludesToolBreakdown(t *testing.T) {
-	got := requestSummary(&router.HandleResult{
+func TestRequestHeadAndToolBreakdown(t *testing.T) {
+	result := &router.HandleResult{
 		Provider:    "claude-cli",
 		TotalTokens: 12345,
 		ToolsUsed:   9,
@@ -18,9 +18,10 @@ func TestRequestSummaryIncludesToolBreakdown(t *testing.T) {
 			{Name: "Read", Count: 3},
 			{Name: "Edit", Count: 1},
 		},
-	}, 125*time.Second, true)
+	}
+	got := requestHead(result, 125*time.Second, true) + "\n" + formatTools(result.ToolsRun, result.ToolsUsed)
 
-	for _, want := range []string{"완료", "2m5s", "claude-cli", "12.3k tokens", "Bash ×5", "Read ×3", "Edit"} {
+	for _, want := range []string{"완료", "2m5s", "12.3k tokens", "Bash ×5", "Read ×3", "Edit"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("summary %q missing %q", got, want)
 		}
@@ -32,13 +33,10 @@ func TestRequestSummaryIncludesToolBreakdown(t *testing.T) {
 
 // A response that produced no tokens and ran no tools still gets a closing
 // line — that is the whole point of the summary.
-func TestRequestSummaryAlwaysReports(t *testing.T) {
-	got := requestSummary(&router.HandleResult{Provider: "claude-cli"}, 3*time.Second, true)
+func TestRequestHeadAlwaysReports(t *testing.T) {
+	got := requestHead(&router.HandleResult{Provider: "claude-cli"}, 3*time.Second, true)
 	if !strings.Contains(got, "완료") || !strings.Contains(got, "3s") {
 		t.Fatalf("summary should report completion and elapsed time: %q", got)
-	}
-	if strings.Contains(got, "🔧") {
-		t.Fatalf("no tools ran, so no tool line: %q", got)
 	}
 }
 
@@ -84,8 +82,8 @@ func TestFormatCount(t *testing.T) {
 
 // A provider can return success with nothing in it. Reporting that as a
 // plain "완료" sends the user hunting for an answer that was never posted.
-func TestRequestSummaryFlagsAnEmptyReply(t *testing.T) {
-	got := requestSummary(&router.HandleResult{Provider: "claude"}, time.Second, false)
+func TestRequestHeadFlagsAnEmptyReply(t *testing.T) {
+	got := requestHead(&router.HandleResult{Provider: "claude"}, time.Second, false)
 	if strings.Contains(got, "✅") {
 		t.Fatalf("an empty reply must not read as success: %q", got)
 	}

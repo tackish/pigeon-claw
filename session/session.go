@@ -42,6 +42,9 @@ type Native struct {
 	// started by pigeon-claw. It is the user's own session, continued
 	// as-is: pigeon-claw does not put its system prompt on it.
 	Attached bool `json:"attached,omitempty"`
+	// Dir is the folder the session last ran in ("" = not known). When the
+	// channel's folder differs, the agent is told before its next turn.
+	Dir string `json:"dir,omitempty"`
 }
 
 // Entry is one line of the channel's conversation log.
@@ -407,11 +410,11 @@ func (sess *Session) SetNativeSession(agent, id string, synced int) {
 	if sess.Sessions == nil {
 		sess.Sessions = map[string]*Native{}
 	}
-	attached := false
+	n := &Native{ID: id, Synced: synced}
 	if old := sess.Sessions[agent]; old != nil && old.ID == id && id != "" {
-		attached = old.Attached
+		n.Attached, n.Dir = old.Attached, old.Dir
 	}
-	sess.Sessions[agent] = &Native{ID: id, Synced: synced, Attached: attached}
+	sess.Sessions[agent] = n
 	sess.mu.Unlock()
 	sess.save()
 }
@@ -432,21 +435,35 @@ func (sess *Session) SetDir(dir string) {
 }
 
 // AttachSession puts an existing agent session in agent's slot for this
-// channel and moves the channel into the session's folder. It does not
-// switch the channel's agent. The session continues from its own history:
+// channel and, with moveChannel, moves the channel into the session's
+// folder. It does not switch the channel's agent. The session continues from its own history:
 // the channel's log so far counts as seen, so earlier turns with other
 // agents are not replayed into it.
-func (sess *Session) AttachSession(agent, id, cwd string) {
+func (sess *Session) AttachSession(agent, id, cwd string, moveChannel bool) {
 	sess.mu.Lock()
 	if sess.Sessions == nil {
 		sess.Sessions = map[string]*Native{}
 	}
-	sess.Sessions[agent] = &Native{ID: id, Synced: sess.Seq, Attached: true}
-	if cwd != "" {
+	sess.Sessions[agent] = &Native{ID: id, Synced: sess.Seq, Attached: true, Dir: cwd}
+	if cwd != "" && moveChannel {
 		sess.Dir = cwd
 	}
 	sess.mu.Unlock()
 	sess.save()
+}
+
+// SetSessionDir records the folder agent's session just ran in.
+func (sess *Session) SetSessionDir(agent, dir string) {
+	sess.mu.Lock()
+	n := sess.Sessions[agent]
+	changed := n != nil && n.Dir != dir
+	if changed {
+		n.Dir = dir
+	}
+	sess.mu.Unlock()
+	if changed {
+		sess.save()
+	}
 }
 
 // DropNativeSession forgets agent's session — for one that no longer

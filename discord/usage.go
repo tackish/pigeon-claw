@@ -1,6 +1,7 @@
 package discord
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -13,19 +14,33 @@ import (
 	"github.com/tackish/pigeon-claw/router"
 )
 
-// limitWarnPercent is the usage at which a reply suggests switching to
-// another agent before this one runs out.
+// Usage warnings: a reply warns, with handoff/switch buttons, when the
+// agent's usage crosses one of these — once per step, not on every reply.
+var limitWarnSteps = []float64{80, 90, 95}
+
+// limitWarnPercent is the first warning step; agents past it are not
+// suggested as somewhere to move to.
 const limitWarnPercent = 80
+
+const (
+	// usagePollInterval is how often every agent's usage is re-read, so the
+	// numbers on screen stay current without anyone asking.
+	usagePollInterval = 5 * time.Minute
+	// usageRefreshAfter: a reply re-reads its agent's usage when the last
+	// reading is older than this.
+	usageRefreshAfter = time.Minute
+)
 
 // switchButtonPrefix marks a "switch agent" button: "switch:codex-cli".
 const switchButtonPrefix = "switch:"
 
-// usageTracker keeps the latest subscription usage each agent reported.
-// It feeds the bot's Discord status, so the numbers are always on screen
-// without asking.
+// usageTracker keeps the latest subscription usage of each agent. It feeds
+// the bot's Discord status and every reply's footer.
 type usageTracker struct {
 	mu       sync.Mutex
 	byAgent  map[string]agentUsage
+	warned   map[string]float64 // warning step last shown per agent
+	inflight map[string]bool
 	presence string // last status text sent, to skip no-op updates
 }
 
@@ -34,7 +49,10 @@ type agentUsage struct {
 	at     time.Time
 }
 
-func (u *usageTracker) record(agent string, limits []provider.RateLimit) {
+// record stores an agent's usage. full replaces what was known (a complete
+// reading); otherwise the windows given update their namesakes — a reply
+// may report only the window it is close to.
+func (u *usageTracker) record(agent string, limits []provider.RateLimit, full bool) {
 	if len(limits) == 0 {
 		return
 	}
@@ -42,6 +60,21 @@ func (u *usageTracker) record(agent string, limits []provider.RateLimit) {
 	defer u.mu.Unlock()
 	if u.byAgent == nil {
 		u.byAgent = map[string]agentUsage{}
+	}
+	if !full {
+		merged := map[string]provider.RateLimit{}
+		var order []string
+		for _, l := range append(append([]provider.RateLimit{}, u.byAgent[agent].limits...), limits...) {
+			k := l.Window + "|" + l.Scope
+			if _, ok := merged[k]; !ok {
+				order = append(order, k)
+			}
+			merged[k] = l
+		}
+		limits = limits[:0:0]
+		for _, k := range order {
+			limits = append(limits, merged[k])
+		}
 	}
 	u.byAgent[agent] = agentUsage{limits: limits, at: time.Now()}
 }
@@ -53,31 +86,68 @@ func (u *usageTracker) get(agent string) ([]provider.RateLimit, time.Time) {
 	return a.limits, a.at
 }
 
-// peak is the fullest window an agent last reported (0 if unknown).
+// peak is the fullest window every model of an agent counts against
+// (0 if unknown).
 func (u *usageTracker) peak(agent string) float64 {
 	limits, _ := u.get(agent)
 	max := 0.0
 	for _, l := range limits {
-		if l.UsedPercent > max {
+		if l.Scope == "" && l.UsedPercent > max {
 			max = l.UsedPercent
 		}
 	}
 	return max
 }
 
-// presenceText renders every agent's usage on one line for the bot's
-// status, e.g. "Claude 7d 91% · Codex 30d 17%".
-func (u *usageTracker) presenceText() string {
+// crossedStep returns the warning step agent's usage has newly crossed,
+// or 0. Falling back under the first step re-arms the warnings.
+func (u *usageTracker) crossedStep(agent string) float64 {
+	peak := u.peak(agent)
+	step := 0.0
+	for _, s := range limitWarnSteps {
+		if peak >= s {
+			step = s
+		}
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if u.warned == nil {
+		u.warned = map[string]float64{}
+	}
+	last := u.warned[agent]
+	u.warned[agent] = step
+	if step > last {
+		return step
+	}
+	return 0
+}
+
+// line renders every agent's usage on one line, first first:
+// "Claude 7d 84% ⚠️ · Codex 30d 25%".
+func (u *usageTracker) line(first string) string {
+	u.mu.Lock()
 	agents := make([]string, 0, len(u.byAgent))
 	for a := range u.byAgent {
 		agents = append(agents, a)
 	}
-	sort.Strings(agents)
+	u.mu.Unlock()
+	sort.Slice(agents, func(i, j int) bool {
+		if (agents[i] == first) != (agents[j] == first) {
+			return agents[i] == first
+		}
+		return agents[i] < agents[j]
+	})
 	var parts []string
 	for _, a := range agents {
-		parts = append(parts, shortAgentLabel(a)+" "+formatLimitsShort(u.byAgent[a].limits))
+		limits, _ := u.get(a)
+		text := formatLimitsShort(limits)
+		if text == "" {
+			continue
+		}
+		if u.peak(a) >= limitWarnPercent {
+			text += " ⚠️"
+		}
+		parts = append(parts, shortAgentLabel(a)+" "+text)
 	}
 	return strings.Join(parts, " · ")
 }
@@ -87,20 +157,27 @@ func shortAgentLabel(name string) string {
 	return strings.TrimSuffix(strings.TrimSuffix(agentLabel(name), " Code"), " CLI")
 }
 
-// formatLimitsShort: "5h 12% 7d 91%".
+// formatLimitsShort: "5h 12% 7d 40%" — the windows every model counts
+// against; per-model windows are in the long form.
 func formatLimitsShort(limits []provider.RateLimit) string {
 	parts := make([]string, 0, len(limits))
 	for _, l := range limits {
-		parts = append(parts, fmt.Sprintf("%s %.0f%%", l.Window, l.UsedPercent))
+		if l.Scope == "" {
+			parts = append(parts, fmt.Sprintf("%s %.0f%%", l.Window, l.UsedPercent))
+		}
 	}
 	return strings.Join(parts, " ")
 }
 
-// formatLimitsLong: "7d 91% 사용 (리셋 12/14 09:00)".
+// formatLimitsLong: "7d 40% 사용 (리셋 12/14 09:00), 7d Fable 2% 사용 (…)".
 func formatLimitsLong(limits []provider.RateLimit) string {
 	parts := make([]string, 0, len(limits))
 	for _, l := range limits {
-		p := fmt.Sprintf("%s %.0f%% 사용", l.Window, l.UsedPercent)
+		w := l.Window
+		if l.Scope != "" {
+			w += " " + l.Scope
+		}
+		p := fmt.Sprintf("%s %.0f%% 사용", w, l.UsedPercent)
 		if !l.ResetsAt.IsZero() {
 			p += " (리셋 " + l.ResetsAt.Local().Format("01/02 15:04") + ")"
 		}
@@ -111,36 +188,129 @@ func formatLimitsLong(limits []provider.RateLimit) string {
 
 // updatePresence puts every agent's usage in the bot's Discord status.
 func (h *Handler) updatePresence(s *discordgo.Session) {
-	text := h.usage.presenceText()
+	text := h.usage.line(h.router.DefaultAgent())
+	if text != "" {
+		text = "📊 " + text
+	}
 	h.usage.mu.Lock()
 	same := text == h.usage.presence
 	h.usage.presence = text
 	h.usage.mu.Unlock()
-	if same || text == "" {
+	if same || text == "" || s == nil {
 		return
 	}
-	if err := s.UpdateCustomStatus(text); err != nil {
+	if err := s.UpdateCustomStatus(truncate(text, 128)); err != nil {
 		slog.Warn("failed to update bot status", "error", err)
 	}
 }
 
-// sendSummary posts a reply's closing line with the agent's usage. Past
-// limitWarnPercent it adds a button that moves the channel to the agent
-// with the most room left — one click, and the conversation carries over.
-func (h *Handler) sendSummary(s *discordgo.Session, channelID string, result *router.HandleResult, summary string) {
+// WatchUsage keeps every agent's usage current: read at start, then every
+// usagePollInterval, so the status shows it without anyone asking.
+func (h *Handler) WatchUsage(s *discordgo.Session, stop <-chan struct{}) {
+	ticker := time.NewTicker(usagePollInterval)
+	defer ticker.Stop()
+	for {
+		h.refreshAllUsage(s)
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (h *Handler) refreshAllUsage(s *discordgo.Session) {
+	var wg sync.WaitGroup
+	for _, p := range h.router.GetProviders() {
+		if _, ok := p.(provider.UsageReporter); ok {
+			wg.Add(1)
+			go func(name string) {
+				defer wg.Done()
+				h.refreshUsage(s, name)
+			}(p.Name())
+		}
+	}
+	wg.Wait()
+}
+
+// refreshUsage re-reads one agent's usage; concurrent calls for the same
+// agent collapse into one.
+func (h *Handler) refreshUsage(s *discordgo.Session, agent string) {
+	var reporter provider.UsageReporter
+	for _, p := range h.router.GetProviders() {
+		if r, ok := p.(provider.UsageReporter); ok && p.Name() == agent {
+			reporter = r
+		}
+	}
+	if reporter == nil {
+		return
+	}
+	h.usage.mu.Lock()
+	if h.usage.inflight == nil {
+		h.usage.inflight = map[string]bool{}
+	}
+	if h.usage.inflight[agent] {
+		h.usage.mu.Unlock()
+		return
+	}
+	h.usage.inflight[agent] = true
+	h.usage.mu.Unlock()
+	defer func() {
+		h.usage.mu.Lock()
+		delete(h.usage.inflight, agent)
+		h.usage.mu.Unlock()
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	limits, err := reporter.Usage(ctx)
+	if err != nil {
+		slog.Debug("reading usage failed", "agent", agent, "error", err)
+		return
+	}
+	h.usage.record(agent, limits, true)
+	h.updatePresence(s)
+}
+
+// sendSummary posts a reply's footer — what ran, where, and every agent's
+// usage — on fixed lines:
+//
+//	✅ 완료 | 2m5s | 1.5k tokens
+//	🤖 Claude Code · claude-opus-5-5[1m]
+//	📁 ~/work/a · 세션 322b8c1d
+//	🔧 Bash ×5
+//	📊 Claude 7d 84% ⚠️ · Codex 30d 25%
+//
+// When the agent's usage crosses a warning step it says so once, with
+// buttons to move to the agent with the most room.
+func (h *Handler) sendSummary(s *discordgo.Session, channelID string, result *router.HandleResult, elapsed time.Duration, delivered bool) {
 	if result.Provider != "" && len(result.Limits) > 0 {
-		h.usage.record(result.Provider, result.Limits)
+		h.usage.record(result.Provider, result.Limits, false)
 		h.updatePresence(s)
 	}
-
-	limits, _ := h.usage.get(result.Provider)
-	if len(limits) > 0 {
-		summary += " | 한도 " + formatLimitsShort(limits)
+	if _, at := h.usage.get(result.Provider); time.Since(at) > usageRefreshAfter {
+		go h.refreshUsage(s, result.Provider)
 	}
 
+	lines := []string{requestHead(result, elapsed, delivered)}
+	if who := h.whoLine(channelID, result); who != "" {
+		lines = append(lines, who)
+	}
+	if where := h.whereLine(channelID, result.Provider); where != "" {
+		lines = append(lines, where)
+	}
+	if tools := formatTools(result.ToolsRun, result.ToolsUsed); tools != "" {
+		lines = append(lines, tools)
+	}
+	if usage := h.usage.line(result.Provider); usage != "" {
+		lines = append(lines, "📊 "+usage)
+	}
+	text := "-# " + strings.Join(lines, "\n-# ")
+
 	var rows []discordgo.MessageComponent
-	if peak := h.usage.peak(result.Provider); peak >= limitWarnPercent {
-		summary += fmt.Sprintf("\n-# ⚠️ %s 한도: %s", agentLabel(result.Provider), formatLimitsLong(limits))
+	if step := h.usage.crossedStep(result.Provider); step > 0 {
+		limits, _ := h.usage.get(result.Provider)
+		text += fmt.Sprintf("\n⚠️ **%s 사용량 %.0f%% 넘음** — %s", agentLabel(result.Provider), step, formatLimitsLong(limits))
 		if alt := h.alternativeAgent(result.Provider); alt != "" {
 			rows = append(rows, discordgo.ActionsRow{Components: []discordgo.MessageComponent{
 				discordgo.Button{
@@ -158,11 +328,56 @@ func (h *Handler) sendSummary(s *discordgo.Session, channelID string, result *ro
 	}
 
 	if _, err := s.ChannelMessageSendComplex(channelID, &discordgo.MessageSend{
-		Content:    summary,
+		Content:    text,
 		Components: rows,
 	}); err != nil {
 		slog.Warn("failed to send summary", "error", err)
 	}
+}
+
+// whoLine names the agent and model that answered: the model as this
+// channel set it ("claude-opus-5-5[1m]", where the CLI reports the base
+// name), or what the CLI reported when nothing was set.
+func (h *Handler) whoLine(channelID string, result *router.HandleResult) string {
+	if result.Provider == "" {
+		return ""
+	}
+	model := result.Model
+	if set := h.agentModel(channelID, result.Provider); set != "" && (model == "" || strings.HasPrefix(set, model)) {
+		model = set
+	}
+	label := displayModel(model)
+	if model == "" {
+		label = h.agentModelName(channelID, result.Provider, "", true)
+	}
+	line := "🤖 " + agentLabel(result.Provider) + " · " + label
+	if result.IsFallback {
+		line += " (자동 전환됨)"
+	}
+	return line
+}
+
+// whereLine names where an agent ran: the channel's folder and the agent's
+// session in it. API providers have neither.
+func (h *Handler) whereLine(channelID, agent string) string {
+	if !h.isAgentName(agent) {
+		return ""
+	}
+	sess := h.router.GetSessions().GetOrCreate(channelID)
+	line := "📁 " + shortPath(sess.GetDir())
+	if n, ok := sess.NativeSession(agent); ok {
+		line += " · 세션 " + truncate(n.ID, 9)
+	}
+	return line
+}
+
+func (h *Handler) isAgentName(name string) bool {
+	for _, p := range h.router.GetProviders() {
+		if p.Name() == name {
+			return isAgent(p)
+		}
+	}
+	return false
 }
 
 // alternativeAgent picks the agent (other than current) with the most
@@ -201,7 +416,7 @@ func (h *Handler) handleSwitchButton(s *discordgo.Session, i *discordgo.Interact
 	return true
 }
 
-// usageLines renders known usage for !status.
+// usageLines renders known usage, one agent per line.
 func (h *Handler) usageLines() string {
 	var sb strings.Builder
 	for _, p := range h.router.GetProviders() {
@@ -209,8 +424,20 @@ func (h *Handler) usageLines() string {
 		if len(limits) == 0 {
 			continue
 		}
-		fmt.Fprintf(&sb, "- %s: %s — %s 기준\n", agentLabel(p.Name()), formatLimitsLong(limits),
-			time.Since(at).Truncate(time.Minute).String()+" 전")
+		fmt.Fprintf(&sb, "- %s: %s — %s\n", agentLabel(p.Name()), formatLimitsLong(limits), relativeTime(at))
 	}
 	return sb.String()
+}
+
+// sendUsage re-reads every agent's usage and shows it (!usage).
+func (h *Handler) sendUsage(s *discordgo.Session, channelID string) {
+	s.ChannelTyping(channelID)
+	h.refreshAllUsage(s)
+	lines := h.usageLines()
+	if lines == "" {
+		s.ChannelMessageSend(channelID, "-# 사용량을 읽을 수 있는 에이전트가 없습니다.")
+		return
+	}
+	s.ChannelMessageSend(channelID, "**사용량**\n"+lines+
+		"-# 봇 상태와 모든 응답 아래에도 표시됩니다 (5분마다 갱신).")
 }

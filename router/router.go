@@ -498,6 +498,12 @@ func (r *Router) runAgent(
 	req.Message = withHandoff(sess.Between(native.Synced, userSeq), content, !resume)
 	note := sess.PendingHandoff(name)
 	req.Message = withHandoffNote(note, req.Message)
+	// A resumed session remembers where it ran. Say where this turn runs
+	// when that changed, so the agent doesn't guess from its history.
+	runDir := resolveDir(req.Dir)
+	if resume && native.Dir != runDir {
+		req.Message = withFolderNote(native.Dir, runDir, req.Message)
+	}
 	outbox := r.OutboxDir(sess.ChannelID)
 	if err := os.MkdirAll(outbox, 0755); err == nil {
 		req.Env = append(req.Env, "PIGEON_OUTBOX="+outbox)
@@ -531,6 +537,7 @@ func (r *Router) runAgent(
 	// conversation on every cancel or timeout.
 	if resp != nil && resp.SessionID != "" {
 		sess.SetNativeSession(name, resp.SessionID, userSeq)
+		sess.SetSessionDir(name, runDir)
 		if note != "" {
 			sess.ClearHandoff(name)
 		}

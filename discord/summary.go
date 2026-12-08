@@ -12,11 +12,10 @@ import (
 // agentic run doesn't bury the summary under a tool list.
 const maxSummaryTools = 6
 
-// requestSummary renders the closing line of a reply: how long the request
-// took, what it cost, and which tools ran. A reply that ends on the model's
-// last sentence reads as if it were cut off — this says the work is done and
-// what it consisted of.
-func requestSummary(result *router.HandleResult, elapsed time.Duration, delivered bool) string {
+// requestHead renders the first footer line: how it ended, how long it
+// took, and the tokens it used. Who answered and where follow on their
+// own lines (see sendSummary).
+func requestHead(result *router.HandleResult, elapsed time.Duration, delivered bool) string {
 	// Claiming success under an empty reply is worse than saying nothing:
 	// the user reads "완료" and goes looking for an answer that was never
 	// sent. Providers can return success with no content.
@@ -25,26 +24,10 @@ func requestSummary(result *router.HandleResult, elapsed time.Duration, delivere
 		head = "⚠️ 완료 — 응답 내용이 비어 있습니다"
 	}
 	parts := []string{head, elapsed.Truncate(time.Second).String()}
-
-	// Which model answered. Nothing is pinned by default, so this is the
-	// only place the actual model shows up.
-	switch {
-	case result.Provider != "" && result.Model != "":
-		parts = append(parts, result.Provider+" · "+result.Model)
-	case result.Provider != "":
-		parts = append(parts, result.Provider)
-	case result.Model != "":
-		parts = append(parts, result.Model)
-	}
 	if result.TotalTokens > 0 {
 		parts = append(parts, fmt.Sprintf("%s tokens", formatCount(result.TotalTokens)))
 	}
-
-	summary := "-# " + strings.Join(parts, " | ")
-	if tools := formatTools(result.ToolsRun, result.ToolsUsed); tools != "" {
-		summary += "\n-# " + tools
-	}
-	return summary
+	return strings.Join(parts, " | ")
 }
 
 // formatTools renders the tool breakdown, e.g. "🔧 Bash ×5 · Read ×3 (+2 more)".

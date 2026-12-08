@@ -188,7 +188,7 @@ func (h *Handler) requestHandoff(s *discordgo.Session, channelID, arg string) {
 		s.ChannelMessageSend(channelID, "-# 사용법: `!handoff <넘길 모델>` — 예: `!handoff gpt-5.5`, `!handoff codex`. 인자 없이 쓰면 목록에서 고릅니다.")
 		return
 	}
-	agent, model, setModel := h.resolveHandoffTarget(channelID, arg)
+	agent, model, setModel := h.resolveModelTarget(channelID, arg, false)
 	if agent == "" {
 		s.ChannelMessageSend(channelID, fmt.Sprintf("-# `%s` 모델을 쓰는 에이전트를 찾지 못했습니다. `!handoff`로 목록에서 고르세요.", arg))
 		return
@@ -204,6 +204,40 @@ func (h *Handler) requestHandoff(s *discordgo.Session, channelID, arg string) {
 		return
 	}
 	h.startHandoff(s, channelID, agent, modelSpec(model, setModel), nil)
+}
+
+// requestAgentShortcut handles "!codex" and "!codex <model>".
+func (h *Handler) requestAgentShortcut(s *discordgo.Session, channelID, content string) {
+	fields := strings.Fields(content)
+	agent := agentShortcuts[fields[0]]
+	switch len(fields) {
+	case 1:
+		h.requestSwitch(s, channelID, agent, "", false)
+	case 2:
+		model, setModel := parseModelSpec(fields[1])
+		h.requestSwitch(s, channelID, agent, model, setModel)
+	default:
+		s.ChannelMessageSend(channelID, fmt.Sprintf("-# 사용법: `%s [모델]` — 예: `%s`, `%s default`(CLI 기본값). 요청은 `!`로 시작하지 않게 보내주세요.",
+			fields[0], fields[0], fields[0]))
+	}
+}
+
+// requestModelCommand handles "!model <model>", "!model <agent> [model]".
+func (h *Handler) requestModelCommand(s *discordgo.Session, channelID string, args []string) {
+	switch len(args) {
+	case 1:
+		agent, model, setModel := h.resolveModelTarget(channelID, args[0], true)
+		if agent == "" {
+			s.ChannelMessageSend(channelID, fmt.Sprintf("-# `%s`를 쓰는 에이전트를 찾지 못했습니다. `!model`로 목록에서 고르세요.", args[0]))
+			return
+		}
+		h.requestSwitch(s, channelID, agent, model, setModel)
+	case 2:
+		model, setModel := parseModelSpec(args[1])
+		h.requestSwitch(s, channelID, resolveAgent(args[0]), model, setModel)
+	default:
+		s.ChannelMessageSend(channelID, h.msgs.ModelUsage)
+	}
 }
 
 // startHandoff asks for the target's session if the channel has none, then
@@ -236,26 +270,29 @@ func (h *Handler) startHandoff(s *discordgo.Session, channelID, agent, spec stri
 	h.queueHandoff(s, channelID, agent, spec)
 }
 
-// resolveHandoffTarget finds the agent behind a !handoff argument: an agent
-// name keeps that agent's model; a model goes to the agent that lists it,
-// or failing that the one its name points at. Other agents are tried
-// before the current one.
-func (h *Handler) resolveHandoffTarget(channelID, arg string) (agent, model string, setModel bool) {
+// resolveModelTarget finds the provider behind a model argument: an agent
+// or provider name keeps its model; a model goes to the agent that lists
+// it, or failing that the one its name points at. preferCurrent tries the
+// channel's agent first (a model switch stays in its session), otherwise
+// last (a handoff goes elsewhere).
+func (h *Handler) resolveModelTarget(channelID, arg string, preferCurrent bool) (agent, model string, setModel bool) {
 	var agents []provider.Provider
 	current := h.router.AgentFor(channelID)
 	for _, p := range h.router.GetProviders() {
+		if p.Name() == resolveAgent(strings.ToLower(arg)) {
+			return p.Name(), "", false // API providers too, for !model
+		}
 		if isAgent(p) {
 			agents = append(agents, p)
 		}
 	}
-	sort.SliceStable(agents, func(i, j int) bool { return agents[j].Name() == current })
-
-	name := resolveAgent(strings.ToLower(arg))
-	for _, p := range agents {
-		if p.Name() == name {
-			return p.Name(), "", false
+	sort.SliceStable(agents, func(i, j int) bool {
+		if preferCurrent {
+			return agents[i].Name() == current && agents[j].Name() != current
 		}
-	}
+		return agents[j].Name() == current && agents[i].Name() != current
+	})
+
 	if arg == "default" {
 		return "", "", false
 	}
@@ -296,11 +333,8 @@ func agentForModelName(model string) string {
 // handoff of channelID to agent (with model if setModel).
 func (h *Handler) handoffRoute(channelID, agent, model string, setModel bool) string {
 	from := h.router.AgentFor(channelID)
-	if !setModel {
-		model = h.agentModel(channelID, agent)
-	}
 	return fmt.Sprintf("**%s** · `%s` → **%s** · `%s`",
-		agentLabel(from), displayModel(h.agentModel(channelID, from)), agentLabel(agent), displayModel(model))
+		agentLabel(from), h.agentModelName(channelID, from, "", false), agentLabel(agent), h.agentModelName(channelID, agent, model, setModel))
 }
 
 // sendHandoffPicker offers every other agent's models to hand over to.
@@ -314,7 +348,7 @@ func (h *Handler) sendHandoffPicker(s *discordgo.Session, channelID string) {
 		model := h.channelModel(channelID, p)
 		choices, _ := choicesFor(p)
 		options := []discordgo.SelectMenuOption{{
-			Label:       displayModel(model),
+			Label:       truncate(modelLabel(p, model), 100),
 			Value:       "-",
 			Description: "이 채널에서 " + agentLabel(p.Name()) + "에 쓰던 모델 그대로",
 		}}
@@ -343,7 +377,7 @@ func (h *Handler) sendHandoffPicker(s *discordgo.Session, channelID string) {
 	}
 	content := fmt.Sprintf("**인계** — 지금 **%s** · `%s`\n"+
 		"-# 넘길 모델을 고르면 지금 에이전트가 인계 노트를 쓰고 전환합니다. 노트는 다음 메시지와 함께 전달됩니다.",
-		agentLabel(current), displayModel(h.agentModel(channelID, current)))
+		agentLabel(current), h.agentModelName(channelID, current, "", false))
 	if _, err := s.ChannelMessageSendComplex(channelID, &discordgo.MessageSend{Content: content, Components: rows}); err != nil {
 		slog.Warn("failed to send handoff picker", "error", err)
 	}
@@ -427,7 +461,7 @@ func (h *Handler) runHandoff(s *discordgo.Session, m *discordgo.MessageCreate) {
 		return
 	}
 	if len(res.Limits) > 0 {
-		h.usage.record(res.From, res.Limits)
+		h.usage.record(res.From, res.Limits, false)
 		h.updatePresence(s)
 	}
 
@@ -457,6 +491,20 @@ func (h *Handler) runHandoff(s *discordgo.Session, m *discordgo.MessageCreate) {
 	if _, err := s.ChannelMessageSendComplex(channelID, send); err != nil {
 		slog.Warn("failed to post handoff note", "error", err)
 	}
+}
+
+// agentModelName is agentModel for display, naming an unpinned agent's
+// default; model overrides the channel's when setModel.
+func (h *Handler) agentModelName(channelID, agent, model string, setModel bool) string {
+	for _, p := range h.router.GetProviders() {
+		if p.Name() == agent {
+			if !setModel {
+				model = h.channelModel(channelID, p)
+			}
+			return modelLabel(p, model)
+		}
+	}
+	return displayModel(model)
 }
 
 // agentModel is the model agent runs for this channel.
@@ -492,7 +540,7 @@ func (h *Handler) handleTargetSelect(s *discordgo.Session, i *discordgo.Interact
 		if v, ok := h.offered.Load(agent + "|" + id); ok {
 			info = v.(offeredSession).info
 		}
-		moved = h.attachSession(channelID, agent, id, info.Cwd)
+		moved = h.attachSession(channelID, agent, id, info.Cwd, false)
 		picked = "세션 `" + truncate(orDefault(info.Title, id), 60) + "`"
 	} else {
 		// Settles the slot, so the question isn't asked again.

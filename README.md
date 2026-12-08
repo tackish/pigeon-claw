@@ -68,7 +68,7 @@ pigeon-claw (same request):
 - **Switch or hand over** — `!codex` just switches; `!handoff gpt-5.5` has the current agent write a handoff note and moves to that model
 - **Continue existing sessions** — `!session` attaches one of the machine's Claude Code / Codex sessions to a channel and resumes that very session (no copy)
 - **Images in chat** — Agents drop screenshots/files in `$PIGEON_OUTBOX` and they are posted automatically
-- **Usage always visible** — Subscription usage (e.g. `Claude 7d 91% · Codex 30d 17%`) in the bot's Discord status and every reply, with one-click handoff past 80%
+- **Usage always visible** — Every agent's subscription usage (e.g. `Claude 7d 40% · Codex 30d 25%`) in the bot's Discord status and under every reply, re-read every 5 minutes (`claude -p /usage`, Codex's own session files — no model turn). Crossing 80/90/95% shows a one-click handoff once
 - **Token tracking** — Shows provider + token count on every response
 - **Daemon management** — `start/stop/restart/status/logs`
 - **Custom prompts** — Override system prompt via file
@@ -236,7 +236,19 @@ Agents get a `$PIGEON_OUTBOX` folder; anything saved there (e.g. `screencapture 
 
 ### Usage limits
 
-Claude Code and Codex report subscription usage on every run. pigeon-claw shows the latest numbers in the bot's Discord status, at the end of every reply, and in `!status`. Past 80% of a window, the reply offers buttons to hand over to — or just switch to — the agent with the most room left.
+pigeon-claw reads every agent's subscription usage at start and every 5 minutes — `claude -p /usage` (answered locally, no model turn) and the rate limits Codex records in its session files — and after each reply. It is shown in the bot's Discord status, on the last line under every reply, in `!model`, `!status` and `!usage`. When an agent crosses 80%, 90% or 95% of a window, that reply says so once and offers buttons to hand over to — or just switch to — the agent with the most room left.
+
+Every reply ends with the same footer:
+
+```
+✅ 완료 | 2m5s | 1.5k tokens
+🤖 Claude Code · claude-opus-5-5[1m]        ← agent and model that answered
+📁 ~/work/a · 세션 322b8c1d                  ← the channel's working folder and the agent's session
+🔧 Bash ×5 · Read ×3
+📊 Claude 7d 84% ⚠️ · Codex 30d 25%
+```
+
+When a resumed session runs in a different folder than last time (after `!dir`, or a session attached from another folder), the agent is told the new working folder before that turn.
 
 ## Configuration
 
@@ -272,9 +284,10 @@ Type these in any channel the bot is active in:
 | `!cancel` | Cancel the running request and the queue | `!cancel` |
 | `!status` | Agent, folder, sessions, usage, queue and last error | `!status` |
 | `!model` | Pick this channel's agent and model from a dropdown | `!model` |
-| `!model <provider>` | Switch this channel to another agent | `!model codex-cli` |
-| `!model <provider> <model>` | Switch and set the model (`default` clears it) | `!model claude-cli claude-sonnet-5-5` |
-| `!claude` / `!codex` / `!gemini` | Switch this channel to that agent (no context carried) | `!codex` |
+| `!model <model>` | Switch to the agent that runs that model and set it | `!model gpt-5.5` |
+| `!model <agent> [model]` | Switch this channel to an agent, optionally setting its model (`default` clears it) | `!model claude sonnet` |
+| `!claude` / `!codex` / `!gemini` `[model]` | Switch this channel to that agent (and model); no context carried | `!codex gpt-5.5` |
+| `!usage` | Re-read every agent's usage now | `!usage` |
 | `!handoff [model]` | Hand over to that model with a note from the current agent; no model opens a menu | `!handoff gpt-5.5` |
 | `!session [agent]` | Continue one of this machine's sessions here; naming another agent only fills its slot | `!session codex` |
 | `!channels` | List the channels this bot answers in, with each one's agent and folder | `!channels` |

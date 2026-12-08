@@ -206,3 +206,9 @@ func (t *toolCounter) add(name string) {
 	t.idx[name] = len(t.list)
 	t.list = append(t.list, ToolUse{Name: name, Count: 1})
 }
+
+// DefaultModeler reports the model an agent CLI runs when none is passed —
+// what its own config selects — so "CLI default" can name it.
+type DefaultModeler interface {
+	DefaultModel() string
+}

@@ -155,12 +155,12 @@ func (h *Handler) handleSessionSelect(s *discordgo.Session, i *discordgo.Interac
 		return true
 	}
 
-	moved := h.attachSession(i.ChannelID, picked.agent, picked.info.ID, picked.info.Cwd)
-	text := fmt.Sprintf("**%s** 칸 → 세션 `%s` (폴더 `%s`)",
-		agentLabel(picked.agent), truncate(picked.info.Title, 60), shortPath(picked.info.Cwd))
-	if data.CustomID == sessionSelectID {
+	pick := data.CustomID == sessionSelectID
+	moved := h.attachSession(i.ChannelID, picked.agent, picked.info.ID, picked.info.Cwd, pick)
+	text := fmt.Sprintf("**%s** 칸 → 세션 `%s`", agentLabel(picked.agent), truncate(picked.info.Title, 60))
+	if pick {
 		h.router.GetSessions().GetOrCreate(i.ChannelID).SetAgentModel(picked.agent, "", false)
-		text = "이 채널 → " + text + " 를 이어갑니다"
+		text = "이 채널 → " + text + " 를 이어갑니다 · 작업 폴더 `" + shortPath(picked.info.Cwd) + "`"
 	}
 	text += moved
 	h.respondToComponent(s, i, text)
@@ -170,8 +170,13 @@ func (h *Handler) handleSessionSelect(s *discordgo.Session, i *discordgo.Interac
 // attachSession puts an existing session in agent's slot for this channel.
 // A session belongs to one channel — two channels resuming it at once
 // would run two agents on the same session file — so it is taken from any
-// other channel. Returns a note naming those channels, or "".
-func (h *Handler) attachSession(channelID, agent, id, cwd string) string {
+// other channel.
+//
+// moveChannel moves the channel into the session's folder; only a plain
+// !session pick does. Otherwise the channel keeps its folder — every agent
+// in a channel works in the same one — and the session runs there.
+// Returns notes for the user (channels it left, a folder mismatch), or "".
+func (h *Handler) attachSession(channelID, agent, id, cwd string, moveChannel bool) string {
 	store := h.router.GetSessions()
 	var moved []string
 	for _, ch := range store.ChannelsUsing(agent, id) {
@@ -180,12 +185,20 @@ func (h *Handler) attachSession(channelID, agent, id, cwd string) string {
 			moved = append(moved, "<#"+ch+">")
 		}
 	}
-	store.GetOrCreate(channelID).AttachSession(agent, id, cwd)
-	slog.Info("session attached", "channel", channelID, "agent", agent, "session_id", id, "cwd", cwd)
-	if len(moved) == 0 {
-		return ""
+	sess := store.GetOrCreate(channelID)
+	sess.AttachSession(agent, id, cwd, moveChannel)
+	slog.Info("session attached", "channel", channelID, "agent", agent, "session_id", id, "cwd", cwd,
+		"move_channel", moveChannel)
+	var notes string
+	if len(moved) > 0 {
+		notes += " — " + strings.Join(moved, ", ") + " 에서는 연결을 해제했습니다"
 	}
-	return " — " + strings.Join(moved, ", ") + " 에서는 연결을 해제했습니다"
+	if dir := sess.GetDir(); !moveChannel && cwd != "" && shortPath(cwd) != shortPath(dir) {
+		notes += fmt.Sprintf("\n-# ⚠️ 이 세션은 `%s`에서 쓰던 세션인데, 이 채널의 작업 폴더는 `%s`입니다. "+
+			"채널 폴더에서 실행되고, 첫 요청 때 에이전트에게 폴더가 바뀐 걸 알려줍니다. 세션 폴더로 옮기려면 `!dir %s`",
+			shortPath(cwd), shortPath(dir), shortPath(cwd))
+	}
+	return notes
 }
 
 // handleDir shows or sets the channel's working folder: every agent runs

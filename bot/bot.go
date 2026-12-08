@@ -85,6 +85,7 @@ func (b *Bot) Run() error {
 
 	stop := make(chan struct{})
 	go b.watchChannels(stop)
+	go b.handler.WatchUsage(b.session, stop)
 
 	<-quit
 	close(stop)

@@ -169,4 +169,13 @@ type RateLimit struct {
 	Window      string    // e.g. "5h", "7d", "30d"
 	UsedPercent float64   // 0–100
 	ResetsAt    time.Time // zero if unknown
+	// Scope names the models a window is limited to (e.g. "Fable");
+	// empty for the window every model counts against.
+	Scope string
+}
+
+// UsageReporter reads an agent's current subscription usage without
+// running a model turn.
+type UsageReporter interface {
+	Usage(ctx context.Context) ([]RateLimit, error)
 }

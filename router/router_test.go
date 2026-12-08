@@ -303,7 +303,7 @@ func TestAttachedSessionAndFolderCarryAcrossAgents(t *testing.T) {
 	claude.known["users-own-session"] = true
 	sess := store.GetOrCreate("ch")
 
-	sess.AttachSession("claude-cli", "users-own-session", "/work/a")
+	sess.AttachSession("claude-cli", "users-own-session", "/work/a", true)
 	if sess.GetAgent() != "" {
 		t.Fatal("attaching fills the slot; switching is the caller's choice")
 	}
@@ -365,5 +365,35 @@ func TestFailoverWaitsForASessionChoice(t *testing.T) {
 	}
 	if msg := codex.last().Message; !strings.Contains(msg, "first") || !strings.Contains(msg, "claude-cli answer") {
 		t.Fatalf("codex should get the conversation:\n%s", msg)
+	}
+}
+
+// A resumed session is told where it now runs when the channel's folder
+// changed since its last turn — once, not every turn.
+func TestResumedSessionIsToldTheNewFolder(t *testing.T) {
+	claude := newFakeAgent("claude-cli")
+	r, store := newTestRouter(t, claude)
+	sess := store.GetOrCreate("ch")
+	sess.SetDir("/work/a")
+
+	handle(r, "ch", "first")
+	if strings.Contains(claude.last().Message, "pigeon-claw-context") {
+		t.Fatal("a new session starts in the folder; nothing to tell it")
+	}
+	handle(r, "ch", "second")
+	if got := claude.last().Message; got != "second" {
+		t.Fatalf("same folder, message should be untouched: %q", got)
+	}
+
+	sess.SetDir("/work/b")
+	handle(r, "ch", "third")
+	got := claude.last()
+	if got.Dir != "/work/b" || !strings.Contains(got.Message, "Working folder for this turn: /work/b") ||
+		!strings.Contains(got.Message, "/work/a") || !strings.HasSuffix(got.Message, "third") {
+		t.Fatalf("session should be told it moved from a to b, got %+v", got)
+	}
+	handle(r, "ch", "fourth")
+	if got := claude.last().Message; got != "fourth" {
+		t.Fatalf("told once; next turn should be untouched: %q", got)
 	}
 }

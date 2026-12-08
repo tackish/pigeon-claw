@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 
 	"github.com/tackish/pigeon-claw/provider"
@@ -92,6 +93,25 @@ func withHandoffNote(note, message string) string {
 		"The user handed this work over to you from another agent. This is that agent's handoff note — " +
 		"use it as your starting context; the working folder holds the actual state.\n\n" +
 		note + "\n</handoff-note>\n\n" + message
+}
+
+// withFolderNote tells a resumed session which folder this turn runs in.
+// from is where it last ran ("" if not known).
+func withFolderNote(from, to, message string) string {
+	text := "Working folder for this turn: " + to + " — your shell and relative paths start here."
+	if from != "" {
+		text += " (Earlier turns of this session ran in " + from + ".)"
+	}
+	return "<pigeon-claw-context>\n" + text + "\n</pigeon-claw-context>\n\n" + message
+}
+
+// resolveDir is the folder an agent runs in for a channel folder ("" = home).
+func resolveDir(dir string) string {
+	if dir != "" {
+		return dir
+	}
+	home, _ := os.UserHomeDir()
+	return home
 }
 
 // handoffPrompt asks the agent being left to write the note for the next.

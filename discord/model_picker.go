@@ -58,6 +58,23 @@ func (h *Handler) channelModel(channelID string, p provider.Provider) string {
 	return p.Model()
 }
 
+// modelName renders the model p runs for channelID: the channel's pick,
+// or for an unpinned agent "CLI 기본값 (model its config selects)".
+func (h *Handler) modelName(channelID string, p provider.Provider) string {
+	return modelLabel(p, h.channelModel(channelID, p))
+}
+
+func modelLabel(p provider.Provider, model string) string {
+	if model == "" && p != nil {
+		if d, ok := p.(provider.DefaultModeler); ok {
+			if name := d.DefaultModel(); name != "" {
+				return modelDefaultLabel + " (" + name + ")"
+			}
+		}
+	}
+	return displayModel(model)
+}
+
 // displayModel renders a provider's configured model for the UI. Empty
 // means nothing is pinned and the provider picks for itself.
 func displayModel(model string) string {
@@ -150,26 +167,51 @@ const maxMenuOptions = 25
 
 // sendModelPicker shows which agent and model this channel uses, with a
 // menu per provider to switch. Like picking an agent in Orca: the choice
-// belongs to the channel, and the conversation carries over.
+// belongs to the channel.
 func (h *Handler) sendModelPicker(s *discordgo.Session, channelID string) {
+	m := h.modelPicker(channelID)
+	if _, err := s.ChannelMessageSendComplex(channelID, m); err != nil {
+		slog.Warn("failed to send model picker", "error", err)
+		s.ChannelMessageSend(channelID, m.Content)
+	}
+}
+
+// modelPicker renders the picker: the agent and model in use now, the
+// model each agent is mapped to in this channel, and a menu per provider.
+// It is redrawn after every pick, so it always shows the stored mapping
+// rather than whatever was clicked last.
+func (h *Handler) modelPicker(channelID string) *discordgo.MessageSend {
 	current := h.router.AgentFor(channelID)
-	sess := h.router.GetSessions().GetOrCreate(channelID)
-	natives := sess.NativeSessions()
+	natives := h.router.GetSessions().GetOrCreate(channelID).NativeSessions()
 
 	var sb strings.Builder
-	sb.WriteString("**에이전트 · 모델** (이 채널)\n")
+	for _, p := range h.router.GetProviders() {
+		if p.Name() == current {
+			fmt.Fprintf(&sb, "**지금**: **%s** · `%s`\n", agentLabel(p.Name()), h.modelName(channelID, p))
+		}
+	}
+	sb.WriteString("**에이전트별 모델** (이 채널)\n")
 	for _, p := range h.router.GetProviders() {
 		marker := "- "
 		if p.Name() == current {
 			marker = "- ▶ "
 		}
-		line := fmt.Sprintf("%s**%s**: `%s`", marker, agentLabel(p.Name()), displayModel(h.channelModel(channelID, p)))
-		if _, ok := natives[p.Name()]; ok {
-			line += " · 세션 있음"
+		line := fmt.Sprintf("%s%s: `%s`", marker, agentLabel(p.Name()), h.modelName(channelID, p))
+		if n, ok := natives[p.Name()]; ok {
+			line += " · 세션 `" + truncate(n.ID, 8) + "`"
+		}
+		if !isAgent(p) {
+			line += " · API (모든 채널 공통)"
+		}
+		if limits, _ := h.usage.get(p.Name()); len(limits) > 0 {
+			line += " · 📊 " + formatLimitsShort(limits)
+			if h.usage.peak(p.Name()) >= limitWarnPercent {
+				line += " ⚠️"
+			}
 		}
 		sb.WriteString(line + "\n")
 	}
-	sb.WriteString("-# 같은 에이전트에서 모델만 바꾸면 같은 세션에서 이어집니다. 다른 에이전트로는 전환만 하고, 맥락까지 넘기려면 `!handoff <모델>`.\n")
+	sb.WriteString("-# 메뉴에서 고르면 그 에이전트로 전환하고 모델을 그 칸에 저장합니다. 같은 에이전트에서 모델만 바꾸면 같은 세션에서 이어지고, 맥락까지 넘기려면 `!handoff <모델>`.\n")
 
 	var rows []discordgo.MessageComponent
 	for _, p := range h.router.GetProviders() {
@@ -207,7 +249,8 @@ func (h *Handler) sendModelPicker(s *discordgo.Session, channelID string) {
 				Description: truncate(c.Desc, 100),
 				// Only the channel's own agent shows a selection —
 				// a preselected entry on another agent's menu would
-				// read as if that agent were in use.
+				// read as if that agent were in use. Its mapped model
+				// is in the placeholder instead.
 				Default: active && c.ID == model,
 			})
 		}
@@ -217,7 +260,7 @@ func (h *Handler) sendModelPicker(s *discordgo.Session, channelID string) {
 			options = append(options, discordgo.SelectMenuOption{
 				Label:       model,
 				Value:       model,
-				Description: "현재 설정된 모델",
+				Description: "이 채널에 저장된 모델",
 				Default:     active,
 			})
 		}
@@ -225,7 +268,7 @@ func (h *Handler) sendModelPicker(s *discordgo.Session, channelID string) {
 			continue
 		}
 
-		placeholder := fmt.Sprintf("%s로 전환…", agentLabel(p.Name()))
+		placeholder := fmt.Sprintf("%s로 전환… (저장된 모델: %s)", agentLabel(p.Name()), modelLabel(p, model))
 		if active {
 			placeholder = fmt.Sprintf("%s 모델 선택", agentLabel(p.Name()))
 		}
@@ -233,7 +276,7 @@ func (h *Handler) sendModelPicker(s *discordgo.Session, channelID string) {
 			Components: []discordgo.MessageComponent{
 				discordgo.SelectMenu{
 					CustomID:    modelSelectPrefix + p.Name(),
-					Placeholder: placeholder,
+					Placeholder: truncate(placeholder, 150),
 					Options:     options,
 				},
 			},
@@ -243,14 +286,7 @@ func (h *Handler) sendModelPicker(s *discordgo.Session, channelID string) {
 	if len(rows) == 0 {
 		sb.WriteString("\n" + h.msgs.ModelUsage)
 	}
-
-	if _, err := s.ChannelMessageSendComplex(channelID, &discordgo.MessageSend{
-		Content:    sb.String(),
-		Components: rows,
-	}); err != nil {
-		slog.Warn("failed to send model picker", "error", err)
-		s.ChannelMessageSend(channelID, sb.String())
-	}
+	return &discordgo.MessageSend{Content: sb.String(), Components: rows}
 }
 
 // truncate shortens s to at most n runes — Discord caps option
@@ -286,12 +322,27 @@ func (h *Handler) handleModelSelect(s *discordgo.Session, i *discordgo.Interacti
 		h.respondWith(s, i, h.sessionChoice(i.ChannelID, modeSwitch, providerName, modelSpec(model, true)))
 		return true
 	}
+	// Redraw the picker in place so it shows the new mapping. Listing an
+	// agent's models can outlast Discord's 3-second window, so the update
+	// is deferred and the message edited after.
+	if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseDeferredMessageUpdate,
+	}); err != nil {
+		slog.Warn("interaction ack failed", "error", err)
+	}
 	text, err := h.switchModel(i.ChannelID, providerName, model, true)
 	if err != nil {
-		h.respondToComponent(s, i, err.Error())
+		s.ChannelMessageSend(i.ChannelID, "-# ⚠️ "+err.Error())
 		return true
 	}
-	h.respondToComponent(s, i, text)
+	picker := h.modelPicker(i.ChannelID)
+	if _, err := s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{
+		Content:    &picker.Content,
+		Components: &picker.Components,
+	}); err != nil {
+		slog.Warn("failed to redraw model picker", "error", err)
+	}
+	s.ChannelMessageSend(i.ChannelID, "-# "+text)
 	return true
 }
 
@@ -327,7 +378,7 @@ func (h *Handler) switchModel(channelID, providerName, model string, setModel bo
 	slog.Info("channel model changed", "channel", channelID, "provider", providerName,
 		"model", model, "set_model", setModel)
 
-	text := fmt.Sprintf("이 채널 → **%s** · `%s`", agentLabel(providerName), displayModel(h.channelModel(channelID, target)))
+	text := fmt.Sprintf("이 채널 → **%s** · `%s`", agentLabel(providerName), h.modelName(channelID, target))
 	if isAgent(target) {
 		if n, ok := sess.NativeSession(providerName); ok {
 			text += " — 이 채널의 " + agentLabel(providerName) + " 세션 `" + truncate(n.ID, 8) + "…` 을 이어갑니다"
