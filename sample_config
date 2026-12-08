@@ -44,7 +44,7 @@ PROVIDER_PRIORITY=claude-cli,ollama
 
 # Options
 # MAX_SESSION_MESSAGES=50
-# REQUEST_TIMEOUT=300s   # API providers only — agent CLI runs have no time limit (!cancel stops one)
+# REQUEST_TIMEOUT=       # none by default; optional limit per API provider call. Agent CLI runs never time out (!cancel stops one)
 # EXEC_TIMEOUT=60s
 # MAX_TOOL_ITERATIONS=30
 # MAX_TOOL_OUTPUT=4000

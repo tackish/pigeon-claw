@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bwmarrin/discordgo"
@@ -60,6 +61,13 @@ type Handler struct {
 	offered sync.Map
 	// Requests whose failover waits for a session choice, by message ID.
 	failoverPending sync.Map
+
+	// Shutdown bookkeeping — see restart.go.
+	stopping atomic.Bool
+	running  sync.Map // map[channelID]*discordgo.MessageCreate being worked on
+	inflight sync.WaitGroup
+	lateMu   sync.Mutex
+	late     []interrupted // messages that arrived while stopping
 }
 
 // channelPolicy reports how this instance treats channelID: whether it is
@@ -157,6 +165,9 @@ func (h *Handler) OnMessageCreate(s *discordgo.Session, m *discordgo.MessageCrea
 // Running two at once on the same channel would have two CLI processes
 // resuming the same session, so the queue is the only way in.
 func (h *Handler) dispatch(s *discordgo.Session, m *discordgo.MessageCreate, allowSteer bool) {
+	if h.holdDuringShutdown(s, m) {
+		return
+	}
 	// A live run can take the message directly — the agent picks it up
 	// mid-task (text only; the steering path can't carry attachments).
 	if allowSteer && len(m.Attachments) == 0 && h.router.Steer(m.ChannelID, m.Content) {
@@ -215,6 +226,10 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	// Track what's being processed for concurrency messages
 	h.activeRequests.Store(m.ChannelID, m.Content)
 	defer h.activeRequests.Delete(m.ChannelID)
+	h.inflight.Add(1)
+	defer h.inflight.Done()
+	h.running.Store(m.ChannelID, m)
+	defer h.running.Delete(m.ChannelID)
 
 	// Create cancellable context for !cancel support
 	ctx, cancel := context.WithCancel(context.Background())
@@ -248,6 +263,7 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	var toolRunning bool      // true while a Bash/Read/Edit tool is executing
 	var streamedResults bool  // true once turn results were sent via TURN_RESULT
 	var tasks []provider.Task // sub-agents and background jobs running now
+	var todos []provider.Todo // the agent's checklist
 	var statusMu sync.Mutex
 
 	// Create initial status message
@@ -290,7 +306,7 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 						text += " — 멈춘 것 같으면 `!cancel`"
 					}
 				}
-				text += formatTasks(tasks)
+				text += formatTodos(todos) + formatTasks(tasks)
 				if statusMsgID != "" {
 					s.ChannelMessageEdit(m.ChannelID, statusMsgID, text)
 				}
@@ -323,6 +339,11 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 		statusMu.Lock()
 		defer statusMu.Unlock()
 
+		if t, ok := provider.DecodeTodos(status); ok {
+			todos = t
+			lastActivity = time.Now()
+			return
+		}
 		if t, ok := provider.DecodeTasks(status); ok {
 			tasks = t
 			lastActivity = time.Now()
@@ -352,8 +373,8 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 			text += fmt.Sprintf(" | %s", cliPID)
 		}
 		text += fmt.Sprintf("\n-# %s", status)
-		// Keep the sub-agent list: this edit replaces the ticker's.
-		text += formatTasks(tasks)
+		// Keep the checklist and sub-agents: this edit replaces the ticker's.
+		text += formatTodos(todos) + formatTasks(tasks)
 		if statusMsgID != "" {
 			s.ChannelMessageEdit(m.ChannelID, statusMsgID, text)
 		}
@@ -373,9 +394,17 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	// Remove processing emoji
 	s.MessageReactionRemove(m.ChannelID, m.ID, "👀", s.State.User.ID)
 
-	// If the request was cancelled (!cancel or idle timeout), discard any
+	// If the request was cancelled (!cancel or a restart), discard any
 	// result that came back afterwards.
 	if ctx.Err() != nil {
+		if h.stopping.Load() {
+			slog.Info("request interrupted by shutdown", "channel", m.ChannelID)
+			s.MessageReactionAdd(m.ChannelID, m.ID, "⏸️")
+			s.ChannelMessageSend(m.ChannelID, fmt.Sprintf(
+				"-# ⏸️ pigeon-claw 재시작으로 중단됨 (%s 진행) — 다시 켜지면 이어서 진행합니다",
+				time.Since(startTime).Truncate(time.Second)))
+			return
+		}
 		slog.Info("request cancelled by user", "channel", m.ChannelID)
 		s.MessageReactionAdd(m.ChannelID, m.ID, "🛑")
 		return
@@ -438,7 +467,13 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	// Close with what the request actually did — elapsed time, cost, and
 	// the tools that ran — so a reply never just stops.
 	delivered := streamed || result.Text != "" || result.ImageData != nil || posted > 0
-	h.sendSummary(s, m.ChannelID, result, time.Since(startTime), delivered)
+	// A long run gets a mention, so finishing reaches the user the way
+	// the desktop app's notification does.
+	notify := ""
+	if time.Since(startTime) >= notifyAfter && m.Author != nil {
+		notify = m.Author.ID
+	}
+	h.sendSummary(s, m.ChannelID, result, time.Since(startTime), delivered, notify)
 
 	// Status emoji based on what happened
 	switch {

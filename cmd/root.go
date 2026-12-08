@@ -87,7 +87,7 @@ Environment (.env file or env vars):
   SYSTEM_PROMPT_FILE     Custom prompt file (default: ~/.pigeon-claw/prompt.md)
   SYSTEM_PROMPT          Inline custom prompt (lower priority than file)
   MAX_SESSION_MESSAGES   Sliding window size (default: 50)
-  REQUEST_TIMEOUT        API provider timeout (default: 30s); agent CLIs have no time limit
+  REQUEST_TIMEOUT        Optional limit per API provider call (default: none); agent CLIs never time out
   EXEC_TIMEOUT           Shell command timeout (default: 60s)
   MAX_TOOL_ITERATIONS    Max tool use loop (default: 10)
   AGENTS                 Agent CLIs offered for switching: auto, none, or a list (default: auto)

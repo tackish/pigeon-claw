@@ -25,6 +25,8 @@ type fakeAgent struct {
 	minted int
 	// next result, consumed once
 	failNext error
+	// calls that find the session held by another program
+	busyFor int
 }
 
 func newFakeAgent(name string) *fakeAgent {
@@ -55,6 +57,10 @@ func (f *fakeAgent) SendWithSession(ctx context.Context, req provider.SessionReq
 		f.minted++
 		id = f.name + "-session-" + string(rune('A'+f.minted-1))
 		f.known[id] = true
+	}
+	if f.busyFor > 0 {
+		f.busyFor--
+		return nil, provider.ErrSessionBusy
 	}
 	if err := f.failNext; err != nil {
 		f.failNext = nil
@@ -421,7 +427,8 @@ func TestBusySessionDoesNotFailOver(t *testing.T) {
 	switchTo(store.GetOrCreate("ch"), "codex-cli")
 	handle(r, "ch", "first")
 
-	codex.failNext = provider.ErrSessionBusy
+	busyRetryDelay = time.Millisecond
+	codex.busyFor = busyRetries + 1 // held for good
 	before := claude.calls()
 	res := handle(r, "ch", "second")
 	if !res.Error || res.BusySession != "codex-cli" {
@@ -432,5 +439,21 @@ func TestBusySessionDoesNotFailOver(t *testing.T) {
 	}
 	if n, ok := store.GetOrCreate("ch").NativeSession("codex-cli"); !ok || n.ID == "" {
 		t.Fatal("the busy session must be kept for the retry")
+	}
+}
+
+// Right after a restart the killed run can still hold the session for a
+// few seconds while it shuts down. The request waits it out instead of
+// failing.
+func TestBusySessionIsWaitedOut(t *testing.T) {
+	busyRetryDelay = time.Millisecond
+	codex := newFakeAgent("codex-cli")
+	r, store := newTestRouter(t, codex)
+	switchTo(store.GetOrCreate("ch"), "codex-cli")
+	handle(r, "ch", "first")
+
+	codex.busyFor = 2
+	if res := handle(r, "ch", "second"); res.Error || res.Text != "codex-cli answer" {
+		t.Fatalf("want the answer once the session is free, got %+v", res)
 	}
 }

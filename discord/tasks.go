@@ -79,3 +79,58 @@ func formatTasks(tasks []provider.Task) string {
 	}
 	return sb.String()
 }
+
+// maxTodoLines caps how many checklist items the status message lists.
+const maxTodoLines = 8
+
+// formatTodos renders the agent's checklist for the status message, the
+// way the desktop app shows its task list:
+//
+//	📋 할 일 2/4
+//	✅ 의존성 추가
+//	▶ 테스트 실행 중
+//	▫ 문서 갱신
+//
+// A long list keeps the item in progress in view: finished items scroll
+// off the top first.
+func formatTodos(todos []provider.Todo) string {
+	if len(todos) == 0 {
+		return ""
+	}
+	done := 0
+	current := -1
+	for i, t := range todos {
+		switch t.Status {
+		case "completed":
+			done++
+		case "in_progress":
+			if current < 0 {
+				current = i
+			}
+		}
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "\n-# 📋 할 일 %d/%d", done, len(todos))
+	start := 0
+	if len(todos) > maxTodoLines && current > 1 {
+		start = min(current-1, len(todos)-maxTodoLines)
+	}
+	end := min(start+maxTodoLines, len(todos))
+	if start > 0 {
+		fmt.Fprintf(&sb, "\n-# ✅ … %d개 완료", start)
+	}
+	for _, t := range todos[start:end] {
+		mark := "▫"
+		switch t.Status {
+		case "completed":
+			mark = "✅"
+		case "in_progress":
+			mark = "▶"
+		}
+		sb.WriteString("\n-# " + mark + " " + truncate(t.Text, 80))
+	}
+	if n := len(todos) - end; n > 0 {
+		fmt.Fprintf(&sb, "\n-# ▫ … %d개 더", n)
+	}
+	return sb.String()
+}

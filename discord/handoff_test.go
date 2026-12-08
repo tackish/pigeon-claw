@@ -1,6 +1,7 @@
 package discord
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -50,5 +51,25 @@ func TestFormatTasks(t *testing.T) {
 	}
 	if formatTasks(nil) != "" {
 		t.Error("no tasks, no lines")
+	}
+}
+
+func TestFormatTodosKeepsTheCurrentItemInView(t *testing.T) {
+	var todos []provider.Todo
+	for i := 0; i < 12; i++ {
+		status := "completed"
+		if i == 9 {
+			status = "in_progress"
+		} else if i > 9 {
+			status = "pending"
+		}
+		todos = append(todos, provider.Todo{Text: fmt.Sprintf("step %d", i), Status: status})
+	}
+	out := formatTodos(todos)
+	if !strings.Contains(out, "📋 할 일 9/12") || !strings.Contains(out, "▶ step 9") || !strings.Contains(out, "✅ … 4개 완료") {
+		t.Fatalf("out:\n%s", out)
+	}
+	if formatTodos(nil) != "" {
+		t.Fatal("no list, no lines")
 	}
 }

@@ -206,6 +206,14 @@ func (p *codexStream) handle(line []byte) {
 		}
 		return
 	}
+	if ev.Item.Type == "todo_list" {
+		var raw struct {
+			Item json.RawMessage `json:"item"`
+		}
+		json.Unmarshal(line, &raw)
+		emitTodos(p.onStatus, codexTodos(raw.Item))
+		return
+	}
 	switch ev.Type {
 	case "thread.started":
 		if ev.ThreadID != "" {

@@ -236,16 +236,22 @@ Agents get a `$PIGEON_OUTBOX` folder; anything saved there (e.g. `screencapture 
 
 ### Long-running work and sub-agents
 
-Agent runs have no time limit; `!cancel` stops one. While a run is going, the status message lists its sub-agents and background jobs — what each is, what it is doing now, how long it has run and how many tools it used:
+Agent runs have no time limit; `!cancel` stops one. Whatever the agent writes reaches the channel as it writes it — a progress note between tool calls, or the answer to a question you asked mid-run — not only when its turn ends. While a run is going, the status message shows the agent's checklist (Claude's todo list, Codex's plan) and lists its sub-agents and background jobs — what each is, what it is doing now, how long it has run and how many tools it used:
 
 ```
 ⏳ 12m40s 경과
+📋 할 일 1/3
+✅ 실험 두 개 고르기
+▶ 실험 결과 기다리는 중
+▫ 결과 정리
 🧵 서브에이전트 2개 · 백그라운드 2개
 ├ general-purpose · 실험 A — Running make test (8m2s, tool 14)
 └ general-purpose · 실험 B — Reading results.csv (7m55s, tool 9)
 ```
 
-When Claude Code sends sub-agents or commands to the background, the run stays open after its first answer until they all finish. Each one that ends is reported to the agent, which takes in the result and answers again — that answer is posted like any other. You can keep writing meanwhile; your messages reach the same run. Codex runs its sub-agents within the turn and reports when it is done.
+When Claude Code sends sub-agents or commands to the background, the run stays open after its first answer until they all finish. Each one that ends is reported to the agent, which takes in the result and answers again — that answer is posted like any other. You can keep writing meanwhile; your messages reach the same run. Codex runs its sub-agents within the turn and reports when it is done. A request that ran for 3 minutes or more mentions you when it finishes.
+
+Restarting pigeon-claw (`pigeon-claw restart`, `!update`, a brew upgrade) does not drop work. The running request is stopped and the channel told (⏸️); after the restart the agent is asked to pick it up where its session shows it stopped, and the messages queued behind it run as sent. A message sent right after a restart waits up to ~40 seconds for the stopped run to let go of its session.
 
 ### Usage limits
 
@@ -277,7 +283,7 @@ Run `pigeon-claw -h` for the full list.
 | `USAGE_WARNINGS` | No | on | `off` stops the usage warnings under replies (usage is still shown) |
 | `MENTION_CHANNELS` | No | - | Channels that respond only to @mentions |
 | `SYSTEM_PROMPT_FILE` | No | `~/.pigeon-claw/prompt.md` | Custom prompt file path |
-| `REQUEST_TIMEOUT` | No | `30s` | Timeout for API providers. Agent CLI runs (Claude Code, Codex, Gemini CLI) have no time limit — `!cancel` stops one |
+| `REQUEST_TIMEOUT` | No | none | Optional limit per API provider call (e.g. `60s`). Nothing times out by default; agent CLI runs (Claude Code, Codex, Gemini CLI) never do — `!cancel` stops one |
 | `EXEC_TIMEOUT` | No | `60s` | Shell command timeout |
 | `MAX_TOOL_ITERATIONS` | No | `10` | Max tool use loop iterations |
 | `MAX_TOOL_OUTPUT` | No | `4000` | Max tool result length (chars) |

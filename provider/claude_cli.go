@@ -288,6 +288,19 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 	}
 
 	var finalText strings.Builder
+	// post sends the agent's words to the channel the moment they are
+	// written. Claude talks between tool calls ("checking X first", an
+	// answer to a steered question) while the turn goes on, sometimes for
+	// a long time; holding that until the turn's result loses it.
+	var lastPosted string
+	post := func(text string) {
+		if finalText.Len() > 0 {
+			finalText.WriteString("\n\n")
+		}
+		finalText.WriteString(text)
+		lastPosted = text
+		onStatus("TURN_RESULT:" + text)
+	}
 	var totalInput, totalOutput int
 	var errSubtype string // set by a result event that failed without text
 	var runModel string   // model reported by the CLI for this run
@@ -397,6 +410,9 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 			for _, block := range event.Message.Content {
 				if block.Type == "tool_use" && block.Name != "" {
 					countTool(block.Name)
+					if block.Name == "TodoWrite" && event.ParentToolUseID == "" {
+						emitTodos(onStatus, claudeTodos(block.Input))
+					}
 					if onStatus == nil {
 						continue
 					}
@@ -419,6 +435,9 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 					onStatus(fmt.Sprintf("TOOL_START:%s🔧 %s", sub, detail))
 					reported = true
 				} else if block.Type == "text" && block.Text != "" && onStatus != nil {
+					if ss != nil && event.ParentToolUseID == "" && strings.TrimSpace(block.Text) != "" {
+						post(block.Text)
+					}
 					onStatus("✍ writing...")
 					reported = true
 				}
@@ -451,15 +470,19 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 						errSubtype = "unknown error"
 					}
 				}
+			} else if ss != nil && onStatus != nil {
+				// The result repeats the turn's last message, which
+				// went out as it was written.
+				if strings.TrimSpace(event.ResultText) != strings.TrimSpace(lastPosted) {
+					post(event.ResultText)
+				}
 			} else {
 				if finalText.Len() > 0 {
 					finalText.WriteString("\n\n")
 				}
 				finalText.WriteString(event.ResultText)
-				if ss != nil && onStatus != nil {
-					onStatus("TURN_RESULT:" + event.ResultText)
-				}
 			}
+			lastPosted = ""
 			tasks.endTurn()
 			if ss != nil {
 				if n := tasks.pendingBackground(); n > 0 {

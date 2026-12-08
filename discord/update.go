@@ -92,6 +92,8 @@ func (h *Handler) restartProcess(channelID string) {
 		exe, _ = os.Executable()
 	}
 
+	// Stop running requests and save them; the new image picks them up.
+	h.Shutdown()
 	slog.Info("restarting", "binary", exe)
 
 	// Pass the channel so the new process can report it is back.

@@ -82,6 +82,15 @@ func (q *channelQueue) drop() int {
 	return n
 }
 
+// takeAll empties the backlog and returns it, for a shutdown to save.
+func (q *channelQueue) takeAll() []*discordgo.MessageCreate {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	items := q.items
+	q.items = nil
+	return items
+}
+
 // depth reports how many messages are waiting.
 func (q *channelQueue) depth() int {
 	q.mu.Lock()

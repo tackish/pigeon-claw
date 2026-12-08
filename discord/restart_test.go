@@ -1,0 +1,57 @@
+package discord
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/bwmarrin/discordgo"
+)
+
+func userMsg(ch, id, content string) *discordgo.MessageCreate {
+	return &discordgo.MessageCreate{Message: &discordgo.Message{
+		ID: id, ChannelID: ch, Content: content, Author: &discordgo.User{ID: "u1"},
+	}}
+}
+
+// A shutdown saves the request being worked on and everything queued
+// behind it, in order, and cancels the run.
+func TestShutdownSavesInterruptedRequests(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	h := &Handler{}
+	h.running.Store("ch", userMsg("ch", "m1", "long job"))
+	q := h.queueFor("ch")
+	q.admit(userMsg("ch", "m1", "long job"))
+	q.admit(userMsg("ch", "m2", "follow-up"))
+	cancelled := false
+	h.cancelFuncs.Store("ch", context.CancelFunc(func() { cancelled = true }))
+
+	os.MkdirAll(filepath.Dir(interruptedPath()), 0755)
+	h.Shutdown()
+
+	if !cancelled {
+		t.Fatal("the running request must be cancelled")
+	}
+	data, err := os.ReadFile(interruptedPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved []interrupted
+	json.Unmarshal(data, &saved)
+	if len(saved) != 2 || !saved[0].Running || saved[0].MessageID != "m1" || saved[1].Running || saved[1].Content != "follow-up" {
+		t.Fatalf("saved = %+v", saved)
+	}
+	if q.depth() != 0 {
+		t.Fatal("the queue must be emptied")
+	}
+}
+
+func TestResumeNoteCarriesTheRequest(t *testing.T) {
+	note := resumeNote("run the experiments")
+	if !strings.Contains(note, "run the experiments") || !strings.Contains(note, "이어서") {
+		t.Fatalf("note = %q", note)
+	}
+}

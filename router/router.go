@@ -479,6 +479,13 @@ func (r *Router) GetDebug(channelID string) *DebugInfo {
 // go in front of the message. The session is replaced only when the agent
 // reports it no longer exists; cancels, timeouts and failed runs keep it,
 // so the next message continues the same conversation.
+// How long a request waits for a session another process still holds:
+// busyRetries tries, busyRetryDelay apart (about 40s).
+var (
+	busyRetries    = 8
+	busyRetryDelay = 5 * time.Second
+)
+
 func (r *Router) runAgent(
 	parentCtx context.Context,
 	sa provider.SessionAware,
@@ -527,6 +534,20 @@ func (r *Router) runAgent(
 	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
 	resp, err := sa.SendWithSession(ctx, req)
+	// A run killed by a restart keeps the session for a few seconds while
+	// it shuts down; wait that out. Held for longer, it is open in
+	// another program and the caller says so.
+	for try := 0; errors.Is(err, provider.ErrSessionBusy) && try < busyRetries; try++ {
+		if onStatus != nil {
+			onStatus("⏳ 세션이 아직 다른 프로세스에 열려 있어 기다리는 중...")
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("%s: %w", name, ctx.Err())
+		case <-time.After(busyRetryDelay):
+		}
+		resp, err = sa.SendWithSession(ctx, req)
+	}
 
 	if errors.Is(err, provider.ErrSessionNotFound) {
 		// The agent lost the session (deleted, or the first run died

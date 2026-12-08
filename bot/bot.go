@@ -79,6 +79,8 @@ func (b *Bot) Run() error {
 		b.session.ChannelMessageSend(ch, "-# ✅ 재시작 완료")
 		os.Unsetenv("PIGEON_RESTART_CHANNEL")
 	}
+	// Pick up what the last shutdown interrupted.
+	b.handler.ResumeInterrupted(b.session)
 
 	// Handle SIGINT/SIGTERM for shutdown
 	quit := make(chan os.Signal, 1)
@@ -91,6 +93,9 @@ func (b *Bot) Run() error {
 	<-quit
 	close(stop)
 	slog.Info("shutting down")
+	// Stop running requests, tell their channels, and save them to
+	// resume on the next start.
+	b.handler.Shutdown()
 	return nil
 }
 

@@ -24,7 +24,7 @@ func runInit() {
 	fmt.Println()
 
 	// Step 1: Discord Token
-	fmt.Println("[1/4] Discord Bot Token")
+	fmt.Println("[1/5] Discord Bot Token")
 	fmt.Println()
 	fmt.Println("  You need a Discord bot token. If you don't have one:")
 	fmt.Println("  1. Go to https://discord.com/developers/applications")
@@ -43,7 +43,7 @@ func runInit() {
 	fmt.Println()
 
 	// Step 2: Provider
-	fmt.Println("[2/4] LLM Provider")
+	fmt.Println("[2/5] LLM Provider")
 	fmt.Println()
 	fmt.Println("  Which provider do you want to use?")
 	fmt.Println()
@@ -112,7 +112,7 @@ func runInit() {
 	fmt.Println()
 
 	// Step 3: Channels
-	fmt.Println("[3/4] Channel Configuration")
+	fmt.Println("[3/5] Channel Configuration")
 	fmt.Println()
 	fmt.Println("  Restrict the bot to specific channels? (optional)")
 	fmt.Println("  To find a channel ID: Discord → Settings → Advanced → Developer Mode → right-click channel → Copy ID")
@@ -137,7 +137,7 @@ func runInit() {
 	fmt.Println()
 
 	// Step 4: Language
-	fmt.Println("[4/6] Response Language")
+	fmt.Println("[4/5] Response Language")
 	fmt.Println()
 	fmt.Println("  1. 한국어 (Korean)")
 	fmt.Println("  2. English")
@@ -173,7 +173,7 @@ func runInit() {
 	fmt.Println()
 
 	// Step 5: Custom Prompt
-	fmt.Println("[5/6] Custom System Prompt")
+	fmt.Println("[5/5] Custom System Prompt")
 	fmt.Println()
 	fmt.Println("  The system prompt tells the LLM how to behave.")
 	fmt.Println("  A default prompt is built-in (based on openclaw's approach):")
@@ -211,16 +211,6 @@ func runInit() {
 
 	fmt.Println()
 
-	// Step 6: Timeout
-	fmt.Println("[6/6] Advanced Settings")
-	fmt.Println()
-	fmt.Print("  Request timeout [default=300s]: ")
-	timeout, _ := reader.ReadString('\n')
-	timeout = strings.TrimSpace(timeout)
-	if timeout == "" {
-		timeout = "300s"
-	}
-
 	fmt.Println()
 
 	// Write .env
@@ -238,7 +228,6 @@ func runInit() {
 	if responseLang != "" {
 		env.WriteString(fmt.Sprintf("RESPONSE_LANGUAGE=%s\n", responseLang))
 	}
-	env.WriteString(fmt.Sprintf("REQUEST_TIMEOUT=%s\n", timeout))
 	env.WriteString("LOG_LEVEL=info\n")
 
 	if err := os.WriteFile(envPath, []byte(env.String()), 0600); err != nil {

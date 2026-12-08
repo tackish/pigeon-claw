@@ -44,7 +44,7 @@ func TestRunStaysOpenUntilBackgroundWorkReports(t *testing.T) {
 		`{"type":"system","subtype":"task_progress","task_id":"t1","description":"Running make test","usage":{"tool_uses":2}}`,
 		`{"type":"system","subtype":"task_notification","task_id":"t1","status":"completed"}`,
 		`{"type":"system","subtype":"background_tasks_changed","tasks":[]}`,
-		`{"type":"assistant","message":{"content":[{"type":"text","text":"finished"}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"finished: ok"}]}}`,
 		`{"type":"result","subtype":"success","result":"finished: ok"}`,
 	)
 	resp, err := c.executeCmd(context.Background(), cmd, onStatus, ss)
@@ -89,5 +89,41 @@ func TestCodexSubAgentsAreTracked(t *testing.T) {
 	tr.handleCodex([]byte(`{"type":"collab_tool_call","tool":"wait","receiver_thread_ids":["th1"],"agents_states":{"th1":{"status":"completed"}}}`), true)
 	if len(last) != 0 {
 		t.Fatalf("finished agent should be dropped: %+v", last)
+	}
+}
+
+// Claude writes between tool calls while the turn goes on. Each message
+// reaches the channel as it is written; the turn's result, which repeats
+// the last one, is not posted again. Sub-agent text stays out.
+func TestClaudeMessagesArePostedAsWritten(t *testing.T) {
+	c := NewClaudeCLI("test-model", "")
+	ss := &steerSession{stdin: &fakeStdin{}}
+
+	var events []string
+	onStatus := func(s string) {
+		switch {
+		case strings.HasPrefix(s, "TURN_RESULT:"):
+			events = append(events, "post:"+strings.TrimPrefix(s, "TURN_RESULT:"))
+		case strings.HasPrefix(s, "TOOL_START:"):
+			events = append(events, "tool")
+		}
+	}
+	cmd := streamJSONCmd(
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"Checking the logs first."}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"tail log"}}]}}`,
+		`{"type":"assistant","parent_tool_use_id":"tu1","message":{"content":[{"type":"text","text":"sub-agent notes"}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"Found it."}]}}`,
+		`{"type":"result","subtype":"success","result":"Found it."}`,
+	)
+	resp, err := c.executeCmd(context.Background(), cmd, onStatus, ss)
+	if err != nil {
+		t.Fatalf("executeCmd: %v", err)
+	}
+	want := "post:Checking the logs first.|tool|post:Found it."
+	if got := strings.Join(events, "|"); got != want {
+		t.Fatalf("events\n got %s\nwant %s", got, want)
+	}
+	if resp.Content != "Checking the logs first.\n\nFound it." {
+		t.Fatalf("content: %q", resp.Content)
 	}
 }

@@ -288,7 +288,11 @@ func (h *Handler) refreshUsage(s *discordgo.Session, agent string) {
 //
 // When the agent's usage crosses a warning step it says so once, with
 // buttons to move to the agent with the most room.
-func (h *Handler) sendSummary(s *discordgo.Session, channelID string, result *router.HandleResult, elapsed time.Duration, delivered bool) {
+// notifyAfter is how long a request runs before its finish mentions the
+// user who sent it.
+const notifyAfter = 3 * time.Minute
+
+func (h *Handler) sendSummary(s *discordgo.Session, channelID string, result *router.HandleResult, elapsed time.Duration, delivered bool, notify string) {
 	if result.Provider != "" && len(result.Limits) > 0 {
 		h.usage.record(result.Provider, result.Limits, false)
 		h.updatePresence(s)
@@ -297,7 +301,11 @@ func (h *Handler) sendSummary(s *discordgo.Session, channelID string, result *ro
 		go h.refreshUsage(s, result.Provider)
 	}
 
-	lines := []string{requestHead(result, elapsed, delivered)}
+	head := requestHead(result, elapsed, delivered)
+	if notify != "" {
+		head = "<@" + notify + "> " + head
+	}
+	lines := []string{head}
 	if who := h.whoLine(channelID, result); who != "" {
 		lines = append(lines, who)
 	}

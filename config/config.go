@@ -117,7 +117,7 @@ func Load() (*Config, error) {
 	cfg.MaxSessionMessages = envOrDefaultInt("MAX_SESSION_MESSAGES", 50)
 	cfg.MaxToolIterations = envOrDefaultInt("MAX_TOOL_ITERATIONS", 10)
 	cfg.MaxToolOutput = envOrDefaultInt("MAX_TOOL_OUTPUT", 4000)
-	cfg.RequestTimeout = envOrDefaultDuration("REQUEST_TIMEOUT", 30*time.Second)
+	cfg.RequestTimeout = envOrDefaultDuration("REQUEST_TIMEOUT", 0) // 0: no limit
 	cfg.ExecTimeout = envOrDefaultDuration("EXEC_TIMEOUT", 60*time.Second)
 
 	homeDir, err := os.UserHomeDir()
