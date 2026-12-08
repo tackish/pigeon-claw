@@ -212,3 +212,9 @@ func (t *toolCounter) add(name string) {
 type DefaultModeler interface {
 	DefaultModel() string
 }
+
+// PlanReporter is an agent that can tell which subscription plan its CLI
+// is signed in with.
+type PlanReporter interface {
+	Plan() string
+}

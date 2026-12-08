@@ -74,8 +74,14 @@ func (h *Handler) Shutdown() {
 	saved = append(saved, h.late...)
 	h.lateMu.Unlock()
 	if len(saved) == 0 {
-		os.Remove(interruptedPath())
-		return
+		return // leave anything an earlier shutdown saved and no start read
+	}
+	// Keep what an earlier shutdown saved and this run never picked up.
+	if data, err := os.ReadFile(interruptedPath()); err == nil {
+		var earlier []interrupted
+		if json.Unmarshal(data, &earlier) == nil {
+			saved = append(earlier, saved...)
+		}
 	}
 	data, _ := json.MarshalIndent(saved, "", "  ")
 	if err := os.WriteFile(interruptedPath(), data, 0600); err != nil {

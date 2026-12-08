@@ -14,14 +14,18 @@ func (c *ClaudeCLI) DefaultModel() string {
 	return jsonModel(filepath.Join(home, ".claude", "settings.json"))
 }
 
+// codexDir is Codex's home: $CODEX_HOME, else ~/.codex.
+func codexDir() string {
+	if dir := os.Getenv("CODEX_HOME"); dir != "" {
+		return dir
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".codex")
+}
+
 // DefaultModel is the top-level model in Codex's config.toml.
 func (c *CodexCLI) DefaultModel() string {
-	dir := os.Getenv("CODEX_HOME")
-	if dir == "" {
-		home, _ := os.UserHomeDir()
-		dir = filepath.Join(home, ".codex")
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "config.toml"))
+	data, err := os.ReadFile(filepath.Join(codexDir(), "config.toml"))
 	if err != nil {
 		return ""
 	}

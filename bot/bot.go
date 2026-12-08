@@ -71,16 +71,18 @@ func (b *Bot) Run() error {
 	slog.Info("bot is running", "user", b.session.State.User.Username,
 		"host", host, "pid", os.Getpid())
 
-	// Register slash commands
-	b.handler.RegisterSlashCommands(b.session)
-
 	// Send restart completion message if restarted via !update
 	if ch := os.Getenv("PIGEON_RESTART_CHANNEL"); ch != "" {
 		b.session.ChannelMessageSend(ch, "-# ✅ 재시작 완료")
 		os.Unsetenv("PIGEON_RESTART_CHANNEL")
 	}
-	// Pick up what the last shutdown interrupted.
+	// Pick up what the last shutdown interrupted — before registering
+	// slash commands, which is one rate-limited API call per command and
+	// guild and can take minutes.
 	b.handler.ResumeInterrupted(b.session)
+
+	// Register slash commands
+	go b.handler.RegisterSlashCommands(b.session)
 
 	// Handle SIGINT/SIGTERM for shutdown
 	quit := make(chan os.Signal, 1)

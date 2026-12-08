@@ -837,19 +837,13 @@ var slashCommands = []*discordgo.ApplicationCommand{
 
 func (h *Handler) RegisterSlashCommands(s *discordgo.Session) {
 	for _, guild := range s.State.Guilds {
-		// Remove stale commands from previous registrations
-		existing, err := s.ApplicationCommands(s.State.User.ID, guild.ID)
-		if err == nil {
-			for _, cmd := range existing {
-				s.ApplicationCommandDelete(s.State.User.ID, guild.ID, cmd.ID)
-			}
-		}
-
-		// Register fresh commands
-		for _, cmd := range slashCommands {
-			if _, err := s.ApplicationCommandCreate(s.State.User.ID, guild.ID, cmd); err != nil {
-				slog.Warn("failed to register slash command", "command", cmd.Name, "guild", guild.ID, "error", err)
-			}
+		// One call replaces the guild's whole set. Deleting and creating
+		// each command on every start used up Discord's daily limit on
+		// command creation after a few restarts, and the rate-limited
+		// calls then blocked for hours.
+		if _, err := s.ApplicationCommandBulkOverwrite(s.State.User.ID, guild.ID, slashCommands); err != nil {
+			slog.Warn("failed to register slash commands", "guild", guild.ID, "error", err)
+			continue
 		}
 		slog.Info("slash commands registered", "guild", guild.ID, "count", len(slashCommands))
 	}

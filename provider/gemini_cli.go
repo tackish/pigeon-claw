@@ -250,7 +250,7 @@ func (p *geminiStream) response() *Response {
 
 // ListModels asks the installed Gemini CLI for its models.
 func (g *GeminiCLI) ListModels(ctx context.Context) ([]ModelInfo, error) {
-	return g.models.get(func() ([]ModelInfo, error) {
+	return g.models.get("", func() ([]ModelInfo, error) {
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, FindGeminiBin(), "--list-models")

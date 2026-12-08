@@ -203,6 +203,11 @@ func (h *Handler) modelPicker(channelID string) *discordgo.MessageSend {
 		if !isAgent(p) {
 			line += " · API (모든 채널 공통)"
 		}
+		if pr, ok := p.(provider.PlanReporter); ok {
+			if plan := pr.Plan(); plan != "" {
+				line += " · 요금제 `" + plan + "`"
+			}
+		}
 		if limits, _ := h.usage.get(p.Name()); len(limits) > 0 {
 			line += " · 📊 " + formatLimitsShort(limits)
 			if h.usage.peak(p.Name()) >= limitWarnPercent {

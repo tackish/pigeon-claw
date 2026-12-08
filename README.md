@@ -216,7 +216,7 @@ When a provider fails (error, rate limit, timeout), pigeon-claw automatically tr
 
 ### Switching agents, handing over, and sessions
 
-Agent CLIs that are installed (`AGENTS=auto`, the default) show up in `!model` even when they are not in `PROVIDER_PRIORITY`. Each channel keeps its own choice.
+Agent CLIs that are installed (`AGENTS=auto`, the default) show up in `!model` even when they are not in `PROVIDER_PRIORITY`. Each channel keeps its own choice. The model menus list what each CLI offers right now; `!model` also shows the plan Codex is signed in with. After upgrading a ChatGPT plan, sign in to Codex again (`codex login`) — it keeps the old plan until its login refreshes — and the new models show up in pigeon-claw at once.
 
 - **Switch** — `!claude`, `!codex`, `!model …`, the picker. Only the agent changes: it continues *its own* session in this channel (or starts a new one). No context crosses over. Changing only the model keeps the same session (`claude --resume <id> --model …`).
 - **Hand over** — `!handoff <model>`, e.g. `!handoff gpt-5.5` (or `!handoff codex` to keep Codex's model; no argument opens a menu). Only the target is named — the agent and model in use are known. The agent being left writes a handoff note (goal, state, decisions, next steps), and the next agent gets it with your next message. If the old agent can't answer (e.g. it hit its usage limit), the conversation log stands in for the note.

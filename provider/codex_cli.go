@@ -2,10 +2,12 @@ package provider
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -288,7 +290,11 @@ func (p *codexStream) response() *Response {
 // models (internal reviewers, legacy entries) are left out, as Codex's
 // own picker does.
 func (c *CodexCLI) ListModels(ctx context.Context) ([]ModelInfo, error) {
-	return c.models.get(func() ([]ModelInfo, error) {
+	// A new login (a plan upgrade) or Codex refreshing its own list
+	// changes which models there are: list again then, not an hour later.
+	dir := codexDir()
+	stamp := fileStamp(filepath.Join(dir, "auth.json"), filepath.Join(dir, "models_cache.json"))
+	return c.models.get(stamp, func() ([]ModelInfo, error) {
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 		out, err := exec.CommandContext(ctx, FindCodexBin(), "debug", "models").Output()
@@ -322,20 +328,25 @@ func parseCodexModels(out []byte) ([]ModelInfo, error) {
 
 // modelCache keeps a lister's result for a while: listing shells out to
 // the CLI, and the picker may be opened often.
+//
+// stamp names the state the list depends on (see fileStamp); a different
+// stamp lists again at once.
 type modelCache struct {
 	mu      sync.Mutex
 	models  []ModelInfo
 	fetched time.Time
+	stamp   string
 }
 
 const modelCacheTTL = time.Hour
 
-func (m *modelCache) get(fetch func() ([]ModelInfo, error)) ([]ModelInfo, error) {
+func (m *modelCache) get(stamp string, fetch func() ([]ModelInfo, error)) ([]ModelInfo, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.models != nil && time.Since(m.fetched) < modelCacheTTL {
+	if m.models != nil && stamp == m.stamp && time.Since(m.fetched) < modelCacheTTL {
 		return m.models, nil
 	}
+	m.stamp = stamp
 	models, err := fetch()
 	if err != nil {
 		if m.models != nil {
@@ -345,6 +356,60 @@ func (m *modelCache) get(fetch func() ([]ModelInfo, error)) ([]ModelInfo, error)
 	}
 	m.models, m.fetched = models, time.Now()
 	return models, nil
+}
+
+// fileStamp sums up when the files last changed, for modelCache.
+func fileStamp(paths ...string) string {
+	var sb strings.Builder
+	for _, p := range paths {
+		if st, err := os.Stat(p); err == nil {
+			sb.WriteString(st.ModTime().String())
+		}
+		sb.WriteByte('|')
+	}
+	return sb.String()
+}
+
+// Plan reads the ChatGPT plan Codex is signed in with, from its login's ID
+// token ("plus", "pro", ...). Codex keeps that token until it refreshes or
+// you sign in again, so after an upgrade this shows whether Codex has
+// noticed. Empty when unknown; nothing secret is read out.
+func (c *CodexCLI) Plan() string {
+	data, err := os.ReadFile(filepath.Join(codexDir(), "auth.json"))
+	if err != nil {
+		return ""
+	}
+	var auth struct {
+		Tokens struct {
+			IDToken json.RawMessage `json:"id_token"`
+		} `json:"tokens"`
+	}
+	if json.Unmarshal(data, &auth) != nil {
+		return ""
+	}
+	var jwt string
+	if json.Unmarshal(auth.Tokens.IDToken, &jwt) != nil {
+		var wrapped struct {
+			Raw string `json:"raw_jwt"`
+		}
+		json.Unmarshal(auth.Tokens.IDToken, &wrapped)
+		jwt = wrapped.Raw
+	}
+	parts := strings.Split(jwt, ".")
+	if len(parts) < 2 {
+		return ""
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
+	if err != nil {
+		return ""
+	}
+	var claims struct {
+		Auth struct {
+			Plan string `json:"chatgpt_plan_type"`
+		} `json:"https://api.openai.com/auth"`
+	}
+	json.Unmarshal(payload, &claims)
+	return claims.Auth.Plan
 }
 
 func firstLine(s string) string {

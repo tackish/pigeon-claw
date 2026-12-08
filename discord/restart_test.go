@@ -55,3 +55,26 @@ func TestResumeNoteCarriesTheRequest(t *testing.T) {
 		t.Fatalf("note = %q", note)
 	}
 }
+
+// A shutdown with nothing running must not throw away what an earlier
+// shutdown saved and no start has picked up yet; one with work adds to it.
+func TestShutdownKeepsUnreadSaves(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	os.MkdirAll(filepath.Dir(interruptedPath()), 0755)
+	os.WriteFile(interruptedPath(), []byte(`[{"channel":"ch","message":"m0","content":"earlier","running":true}]`), 0600)
+
+	(&Handler{}).Shutdown()
+	if _, err := os.Stat(interruptedPath()); err != nil {
+		t.Fatal("an idle shutdown removed the saved requests")
+	}
+
+	h := &Handler{}
+	h.running.Store("ch", userMsg("ch", "m1", "now"))
+	h.Shutdown()
+	data, _ := os.ReadFile(interruptedPath())
+	var saved []interrupted
+	json.Unmarshal(data, &saved)
+	if len(saved) != 2 || saved[0].MessageID != "m0" || saved[1].MessageID != "m1" {
+		t.Fatalf("saved = %+v", saved)
+	}
+}
