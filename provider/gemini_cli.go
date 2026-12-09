@@ -200,14 +200,7 @@ func (p *geminiStream) handle(line []byte) {
 		p.tools.add(ev.ToolName)
 		var params map[string]any
 		_ = json.Unmarshal(ev.Params, &params)
-		detail := ""
-		for _, k := range []string{"command", "file_path", "absolute_path", "pattern", "query", "url"} {
-			if v, ok := params[k].(string); ok {
-				detail = v
-				break
-			}
-		}
-		p.status(toolStatus(ev.ToolName, detail))
+		emitStep(p.onStatus, geminiStep(ev.ToolName, params))
 	case "tool_result":
 		p.status("TOOL_END:⚙ tool 완료, 다음 단계...")
 	case "result":

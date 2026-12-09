@@ -416,23 +416,14 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 					if onStatus == nil {
 						continue
 					}
-					// Extract short description from input
-					var input map[string]interface{}
+					var input map[string]any
 					json.Unmarshal(block.Input, &input)
-					detail := block.Name
-					if cmd, ok := input["command"].(string); ok {
-						if len(cmd) > 60 {
-							cmd = cmd[:60] + "..."
-						}
-						detail += ": " + cmd
-					} else if pattern, ok := input["pattern"].(string); ok {
-						detail += ": " + pattern
-					} else if path, ok := input["file_path"].(string); ok {
-						detail += ": " + path
+					if step, ok := claudeStep(block.Name, input); ok {
+						step.Sub = event.ParentToolUseID != ""
+						emitStep(onStatus, step)
+					} else {
+						onStatus("TOOL_START:" + sub + "🔧 " + block.Name)
 					}
-					// Prefix with TOOL_START: so handler knows a tool is running
-					// and can pause idle-timeout checks.
-					onStatus(fmt.Sprintf("TOOL_START:%s🔧 %s", sub, detail))
 					reported = true
 				} else if block.Type == "text" && block.Text != "" && onStatus != nil {
 					if ss != nil && event.ParentToolUseID == "" && strings.TrimSpace(block.Text) != "" {

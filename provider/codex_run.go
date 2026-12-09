@@ -304,6 +304,32 @@ type codexItem struct {
 	Prompt           string                     `json:"prompt"`
 	ReceiverThreadID []string                   `json:"receiverThreadIds"`
 	AgentsStates     map[string]json.RawMessage `json:"agentsStates"`
+	CommandActions   []codexAction              `json:"commandActions"`
+	Changes          []struct {
+		Path string `json:"path"`
+	} `json:"changes"`
+}
+
+// step says what a started item does, for the progress view.
+func (it codexItem) step() (Step, bool) {
+	switch it.Type {
+	case "commandExecution":
+		return codexCommandStep(it.Command, it.CommandActions), true
+	case "fileChange":
+		var paths []string
+		for _, c := range it.Changes {
+			paths = append(paths, c.Path)
+		}
+		return fileChangeStep(paths), true
+	case "mcpToolCall":
+		return Step{Icon: "🔌", Target: it.Tool}, true
+	case "webSearch":
+		if it.Query == "" {
+			return Step{Icon: "🌐", Target: "웹", Verb: "검색"}, true
+		}
+		return Step{Icon: "🌐", Target: "'" + it.Query + "'", Verb: "검색"}, true
+	}
+	return Step{}, false
 }
 
 // handle applies one notification. done means the run is over.
@@ -348,14 +374,9 @@ func (r *codexRun) handle(ctx context.Context, n codexNote) (bool, error) {
 
 	switch n.Method {
 	case "item/started":
-		switch p.Item.Type {
-		case "commandExecution":
-			r.status(toolStatus("shell", p.Item.Command))
-		case "mcpToolCall":
-			r.status(toolStatus(p.Item.Server+"."+p.Item.Tool, ""))
-		case "webSearch":
-			r.status(toolStatus("web_search", p.Item.Query))
-		case "reasoning":
+		if step, ok := p.Item.step(); ok {
+			emitStep(r.onStatus, step)
+		} else if p.Item.Type == "reasoning" {
 			r.status("💭 thinking...")
 		}
 	case "item/completed":
@@ -480,12 +501,12 @@ func (r *codexRun) workerNoteLocked(thread, method string, it codexItem) {
 		return
 	}
 	switch {
-	case method == "item/started" && it.Type == "commandExecution":
-		t.Activity = "Running " + truncateRunes(it.Command, 60)
-	case method == "item/started" && it.Type == "mcpToolCall":
-		t.Activity = it.Server + "." + it.Tool
-	case method == "item/started" && it.Type == "fileChange":
-		t.Activity = "Editing files"
+	case method == "item/started" && it.Type != "agentMessage" && it.Type != "reasoning":
+		step, ok := it.step()
+		if !ok {
+			return
+		}
+		t.Activity = step.Text(0)
 	case method == "item/completed" && it.Type == "agentMessage" && strings.TrimSpace(it.Text) != "":
 		t.Activity = truncateRunes(firstLine(it.Text), 60)
 	case method == "item/completed" && (it.Type == "commandExecution" || it.Type == "fileChange" || it.Type == "mcpToolCall"):

@@ -52,7 +52,7 @@ func TestCodexRunWaitsForWorkersAndAsksForAReport(t *testing.T) {
 			t.Fatalf("ended early: %v %v", done, err)
 		}
 	}
-	if task := r.tasks.tasks["w1"]; task == nil || task.Agent != "economy" || !strings.HasPrefix(task.Activity, "Running godot") {
+	if task := r.tasks.tasks["w1"]; task == nil || task.Agent != "economy" || task.Activity != "🔧 godot --headless bench" {
 		t.Fatalf("worker not shown: %+v", r.tasks.list())
 	}
 	if done, _ := r.handle(ctx, note("parent", "turn/completed", `{"turn":{"id":"t1","status":"completed"}}`)); done {

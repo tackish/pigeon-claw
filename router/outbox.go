@@ -16,6 +16,13 @@ func (r *Router) OutboxDir(channelID string) string {
 	return filepath.Join(home, ".pigeon-claw", "outbox", channelID)
 }
 
+// FilesFor lists the files to post with text an agent wrote mid-run, the
+// same way a reply's are found: the outbox, and images the text names that
+// were made since the run started.
+func (r *Router) FilesFor(channelID, text string, since time.Time) []string {
+	return collectFiles(r.OutboxDir(channelID), text, since)
+}
+
 // imagePathRe finds image paths in a reply ("/tmp/shot.png", "~/a.jpg").
 var imagePathRe = regexp.MustCompile("(?i)(?:^|[\\s(\\[`'\"])((?:~|/)[^\\s`'\"()\\[\\]<>]*\\.(?:png|jpe?g|gif|webp))")
 

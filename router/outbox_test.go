@@ -35,3 +35,17 @@ func TestCollectFilesTakesTheOutboxAndNewImagesTheReplyNames(t *testing.T) {
 		}
 	}
 }
+
+// Text an agent writes mid-run brings the images it names, so they can go
+// out with it.
+func TestFilesForMidRunText(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	r, _ := newTestRouter(t, newFakeAgent("claude-cli"))
+	start := time.Now()
+	shot := filepath.Join(t.TempDir(), "zoom.png")
+	os.WriteFile(shot, []byte("png"), 0o644)
+	got := r.FilesFor("ch", "Zoomed out:\n- `"+shot+"`: in front of the inn", start)
+	if len(got) != 1 || got[0] != shot {
+		t.Fatalf("got %v", got)
+	}
+}

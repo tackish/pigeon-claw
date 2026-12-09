@@ -177,18 +177,6 @@ func runJSONLines(ctx context.Context, cmd *exec.Cmd, stdin string, onLine func(
 	return strings.TrimSpace(stderr.String()), err
 }
 
-// toolStatus formats a tool-start status line for the Discord progress
-// message, trimming long commands.
-func toolStatus(name, detail string) string {
-	if len(detail) > 60 {
-		detail = detail[:60] + "..."
-	}
-	if detail != "" {
-		return fmt.Sprintf("TOOL_START:🔧 %s: %s", name, detail)
-	}
-	return "TOOL_START:🔧 " + name
-}
-
 // toolCounter tallies tool use in first-use order.
 type toolCounter struct {
 	list []ToolUse

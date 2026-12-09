@@ -268,11 +268,51 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	var lastStatus string
 	var cliPID string // display string, e.g. "🚀 CLI started (PID 2762)"
 	var lastActivity time.Time
-	var toolRunning bool      // true while a Bash/Read/Edit tool is executing
-	var streamedResults bool  // true once turn results were sent via TURN_RESULT
-	var tasks []provider.Task // sub-agents and background jobs running now
-	var todos []provider.Todo // the agent's checklist
+	var toolRunning bool        // true while a Bash/Read/Edit tool is executing
+	var streamedResults bool    // true once turn results were sent via TURN_RESULT
+	posted := map[string]bool{} // files already posted with a turn's text
+	var tasks []provider.Task   // sub-agents and background jobs running now
+	var todos []provider.Todo   // the agent's checklist
+	var steps stepLog           // what the agent did, step by step
 	var statusMu sync.Mutex
+
+	// renderStatus draws the progress message: time, the latest steps,
+	// what the agent is doing between them, the checklist and the
+	// sub-agents. Called with statusMu held.
+	renderStatus := func() string {
+		elapsed := time.Since(startTime).Truncate(time.Second)
+		text := fmt.Sprintf("-# ⏳ %s 경과", elapsed)
+		if cliPID != "" {
+			text += fmt.Sprintf(" | %s", cliPID)
+		}
+		lines, hidden := steps.lines(liveSteps, true)
+		if hidden > 0 {
+			text += fmt.Sprintf("\n-# ⋯ 앞의 %d단계", hidden)
+		}
+		for _, l := range lines {
+			text += "\n-# " + l
+		}
+		if lastStatus != "" {
+			text += "\n-# " + lastStatus
+		}
+		if !lastActivity.IsZero() {
+			idle := time.Since(lastActivity).Truncate(time.Second)
+			switch {
+			case len(tasks) > 0:
+				// Sub-agents report on their own lines below.
+			case toolRunning && idle >= 10*time.Second:
+				text += fmt.Sprintf(" | 실행 중 %s", idle)
+			case !toolRunning && idle > 20*time.Second:
+				text += fmt.Sprintf(" | CLI 응답 대기 %s", idle)
+			}
+			if idle > 10*time.Minute && len(tasks) == 0 {
+				// No time limit stops a run; say how to.
+				text += " — 멈춘 것 같으면 `!cancel`"
+			}
+		}
+		text += formatTodos(todos) + formatTasks(tasks)
+		return truncate(text, 1990)
+	}
 
 	// Create initial status message
 	initMsg, err := s.ChannelMessageSend(m.ChannelID, fmt.Sprintf("-# ⏳ `%s` 처리 중...", preview))
@@ -291,30 +331,7 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 				return
 			case <-ticker.C:
 				statusMu.Lock()
-				elapsed := time.Since(startTime).Truncate(time.Second)
-				text := fmt.Sprintf("-# ⏳ %s 경과", elapsed)
-				if cliPID != "" {
-					text += fmt.Sprintf(" | %s", cliPID)
-				}
-				if lastStatus != "" {
-					text += fmt.Sprintf("\n-# %s", lastStatus)
-				}
-				if !lastActivity.IsZero() {
-					idle := time.Since(lastActivity).Truncate(time.Second)
-					switch {
-					case len(tasks) > 0:
-						// Sub-agents report on their own lines below.
-					case toolRunning:
-						text += fmt.Sprintf(" | tool 실행 중 %s", idle)
-					case idle > 20*time.Second:
-						text += fmt.Sprintf(" | CLI 응답 대기 %s", idle)
-					}
-					if idle > 10*time.Minute && len(tasks) == 0 {
-						// No time limit stops a run; say how to.
-						text += " — 멈춘 것 같으면 `!cancel`"
-					}
-				}
-				text += formatTodos(todos) + formatTasks(tasks)
+				text := renderStatus()
 				if statusMsgID != "" {
 					s.ChannelMessageEdit(m.ChannelID, statusMsgID, text)
 				}
@@ -340,6 +357,19 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 			statusMu.Unlock()
 			if sent {
 				h.sendLongMessage(s, m.ChannelID, text)
+				// The pictures the text names go with it, not at the
+				// end of the run — which can be much later, when
+				// steered messages keep it going.
+				var files []string
+				statusMu.Lock()
+				for _, f := range h.router.FilesFor(m.ChannelID, text, startTime) {
+					if !posted[f] {
+						posted[f] = true
+						files = append(files, f)
+					}
+				}
+				statusMu.Unlock()
+				h.sendFiles(s, m.ChannelID, files)
 			}
 			return
 		}
@@ -364,27 +394,25 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 			return
 		}
 
-		// Tool lifecycle markers from claude-cli provider
-		if strings.HasPrefix(status, "TOOL_START:") {
+		switch step, isStep := provider.DecodeStep(status); {
+		case isStep:
+			steps.add(step)
 			toolRunning = true
-			status = strings.TrimPrefix(status, "TOOL_START:")
-		} else if strings.HasPrefix(status, "TOOL_END:") {
+			lastStatus = ""
+		case strings.HasPrefix(status, "TOOL_START:"):
+			toolRunning = true
+			lastStatus = strings.TrimPrefix(status, "TOOL_START:")
+		case strings.HasPrefix(status, "TOOL_END:"):
+			// The step list already says what ran.
 			toolRunning = false
-			status = strings.TrimPrefix(status, "TOOL_END:")
+			lastStatus = ""
+		default:
+			lastStatus = status
 		}
-
-		lastStatus = status
 		lastActivity = time.Now()
-		elapsed := time.Since(startTime).Truncate(time.Second)
-		text := fmt.Sprintf("-# ⏳ %s 경과", elapsed)
-		if cliPID != "" {
-			text += fmt.Sprintf(" | %s", cliPID)
-		}
-		text += fmt.Sprintf("\n-# %s", status)
 		// Keep the checklist and sub-agents: this edit replaces the ticker's.
-		text += formatTodos(todos) + formatTasks(tasks)
 		if statusMsgID != "" {
-			s.ChannelMessageEdit(m.ChannelID, statusMsgID, text)
+			s.ChannelMessageEdit(m.ChannelID, statusMsgID, renderStatus())
 		}
 	}
 
@@ -470,18 +498,30 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	if result.Text != "" && !streamed {
 		h.sendLongMessage(s, m.ChannelID, result.Text)
 	}
-	posted := h.sendFiles(s, m.ChannelID, result.Files)
+	var files []string
+	statusMu.Lock()
+	for _, f := range result.Files {
+		if !posted[f] {
+			files = append(files, f)
+		}
+	}
+	sentFiles := len(posted)
+	statusMu.Unlock()
+	sentFiles += h.sendFiles(s, m.ChannelID, files)
 
 	// Close with what the request actually did — elapsed time, cost, and
 	// the tools that ran — so a reply never just stops.
-	delivered := streamed || result.Text != "" || result.ImageData != nil || posted > 0
+	delivered := streamed || result.Text != "" || result.ImageData != nil || sentFiles > 0
 	// A long run gets a mention, so finishing reaches the user the way
 	// the desktop app's notification does.
 	notify := ""
 	if time.Since(startTime) >= notifyAfter && m.Author != nil {
 		notify = m.Author.ID
 	}
-	h.sendSummary(s, m.ChannelID, result, time.Since(startTime), delivered, notify)
+	statusMu.Lock()
+	record := steps.record()
+	statusMu.Unlock()
+	h.sendSummary(s, m.ChannelID, result, time.Since(startTime), delivered, notify, record)
 
 	// Status emoji based on what happened
 	switch {

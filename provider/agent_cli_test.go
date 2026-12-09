@@ -52,7 +52,7 @@ func TestCodexStreamParsesARun(t *testing.T) {
 	if len(resp.ToolsRun) != 1 || resp.ToolsRun[0].Name != "shell" {
 		t.Fatalf("ToolsRun = %+v", resp.ToolsRun)
 	}
-	if !strings.Contains(strings.Join(statuses, "\n"), "TOOL_START:🔧 shell: ls -la") {
+	if !strings.Contains(strings.Join(statuses, "\n"), `STEP:{"i":"🔧","t":"ls -la"}`) {
 		t.Fatalf("tool start not reported: %v", statuses)
 	}
 }

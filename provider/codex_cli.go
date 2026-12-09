@@ -259,11 +259,11 @@ func (p *codexStream) handle(line []byte) {
 	case "item.started":
 		switch ev.Item.Type {
 		case "command_execution":
-			p.status(toolStatus("shell", ev.Item.Command))
+			emitStep(p.onStatus, codexCommandStep(ev.Item.Command, nil))
 		case "mcp_tool_call":
-			p.status(toolStatus(ev.Item.Server+"."+ev.Item.Tool, ""))
+			emitStep(p.onStatus, Step{Icon: "🔌", Target: ev.Item.Tool})
 		case "web_search":
-			p.status(toolStatus("web_search", ev.Item.Query))
+			emitStep(p.onStatus, Step{Icon: "🌐", Target: "'" + ev.Item.Query + "'", Verb: "검색"})
 		case "reasoning":
 			p.status("💭 thinking...")
 		}
@@ -284,6 +284,11 @@ func (p *codexStream) handle(line []byte) {
 			p.status("TOOL_END:⚙ tool 완료, 다음 단계...")
 		case "file_change":
 			p.tools.add("edit")
+			var paths []string
+			for _, c := range ev.Item.Changes {
+				paths = append(paths, c.Path)
+			}
+			emitStep(p.onStatus, fileChangeStep(paths))
 			p.status("TOOL_END:⚙ 파일 수정 완료")
 		case "mcp_tool_call":
 			p.tools.add(ev.Item.Server + "." + ev.Item.Tool)

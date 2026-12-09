@@ -292,7 +292,9 @@ func (h *Handler) refreshUsage(s *discordgo.Session, agent string) {
 // user who sent it.
 const notifyAfter = 3 * time.Minute
 
-func (h *Handler) sendSummary(s *discordgo.Session, channelID string, result *router.HandleResult, elapsed time.Duration, delivered bool, notify string) {
+// steps are what the agent did, kept above the summary so the reply shows
+// how it got there.
+func (h *Handler) sendSummary(s *discordgo.Session, channelID string, result *router.HandleResult, elapsed time.Duration, delivered bool, notify string, steps []string) {
 	if result.Provider != "" && len(result.Limits) > 0 {
 		h.usage.record(result.Provider, result.Limits, false)
 		h.updatePresence(s)
@@ -305,7 +307,7 @@ func (h *Handler) sendSummary(s *discordgo.Session, channelID string, result *ro
 	if notify != "" {
 		head = "<@" + notify + "> " + head
 	}
-	lines := []string{head}
+	lines := append(append([]string{}, steps...), head)
 	if who := h.whoLine(channelID, result); who != "" {
 		lines = append(lines, who)
 	}

@@ -104,7 +104,7 @@ func TestClaudeMessagesArePostedAsWritten(t *testing.T) {
 		switch {
 		case strings.HasPrefix(s, "TURN_RESULT:"):
 			events = append(events, "post:"+strings.TrimPrefix(s, "TURN_RESULT:"))
-		case strings.HasPrefix(s, "TOOL_START:"):
+		case strings.HasPrefix(s, StepStatusPrefix):
 			events = append(events, "tool")
 		}
 	}
