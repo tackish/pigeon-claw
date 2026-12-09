@@ -193,7 +193,7 @@ func codexThreadNames(path string) map[string]string {
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	sc.Buffer(make([]byte, 64*1024), 64<<20)
 	for sc.Scan() {
 		var e struct {
 			ID   string `json:"id"`

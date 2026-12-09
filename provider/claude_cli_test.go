@@ -3,7 +3,9 @@ package provider
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -249,5 +251,48 @@ func TestExecuteCmdMissingSessionIsSessionNotFound(t *testing.T) {
 	_, err := c.executeCmd(context.Background(), cmd, nil, nil)
 	if !errors.Is(err, ErrSessionNotFound) {
 		t.Fatalf("err = %v, want ErrSessionNotFound", err)
+	}
+}
+
+// An image the agent opened comes on one line of several megabytes. The
+// run reads past it: the answer after it arrives and the run ends.
+func TestHugeLineDoesNotStopTheRun(t *testing.T) {
+	dir := t.TempDir()
+	big := `{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"image","source":{"data":"` + strings.Repeat("A", 3<<20) + `"}}]}]}}`
+	lines := []string{
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/w/shot.png"}}]}}`,
+		big,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"Looks right."}]}}`,
+		`{"type":"result","subtype":"success","result":"Looks right.","num_turns":1}`,
+	}
+	path := filepath.Join(dir, "stream.jsonl")
+	os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+
+	c := NewClaudeCLI("test-model", "")
+	stdin := &fakeStdin{}
+	ss := &steerSession{stdin: stdin}
+	var posts []string
+	resp, err := c.executeCmd(context.Background(), exec.Command("cat", path), func(s string) {
+		if strings.HasPrefix(s, "TURN_RESULT:") {
+			posts = append(posts, strings.TrimPrefix(s, "TURN_RESULT:"))
+		}
+	}, ss)
+	if err != nil {
+		t.Fatalf("executeCmd: %v", err)
+	}
+	if resp.Content != "Looks right." || len(posts) != 1 || !stdin.closed {
+		t.Fatalf("content %q posts %q closed %v", resp.Content, posts, stdin.closed)
+	}
+}
+
+func TestJSONLinesReadsHugeLines(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out.jsonl")
+	os.WriteFile(path, []byte("{\"a\":1}\n"+`{"big":"`+strings.Repeat("B", 20<<20)+"\"}\n{\"a\":2}\n"), 0o644)
+	var got []int
+	_, err := runJSONLines(context.Background(), exec.Command("cat", path), "", func(line []byte) {
+		got = append(got, len(line))
+	})
+	if err != nil || len(got) != 3 || got[2] != 7 {
+		t.Fatalf("lines %v err %v", got, err)
 	}
 }

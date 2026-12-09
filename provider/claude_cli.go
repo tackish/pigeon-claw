@@ -329,8 +329,11 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 		toolsRun = append(toolsRun, ToolUse{Name: name, Count: 1})
 	}
 
-	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 1024*1024), 1024*1024) // 1MB buffer
+	// Lines have no length limit: when the agent opens an image, the whole
+	// picture comes on one line. A 1MB cap used to stop reading right
+	// there — every answer after it was lost and the run never ended.
+	reader := bufio.NewReaderSize(stdout, 1<<20)
+	var readErr error
 
 	// Sub-agents and background jobs, shown to the user and deciding when
 	// the run may end (see steerSession).
@@ -398,8 +401,10 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 		})
 	}
 
-	for scanner.Scan() {
-		line := scanner.Text()
+	for readErr == nil {
+		raw, err := reader.ReadBytes('\n')
+		readErr = err
+		line := strings.TrimRight(string(raw), "\r\n")
 		if line == "" {
 			continue
 		}
@@ -585,6 +590,11 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 		}
 	}
 
+	if readErr != nil && readErr != io.EOF {
+		slog.Warn("reading claude output failed", "error", readErr)
+	}
+	// Drain what is left so the CLI never blocks on a full pipe.
+	io.Copy(io.Discard, stdout)
 	waitErr := cmd.Wait()
 	if sessionMissing || strings.Contains(stderrBuf.String(), "No conversation found") {
 		return nil, fmt.Errorf("%w: %s", ErrSessionNotFound, strings.TrimSpace(stderrBuf.String()))

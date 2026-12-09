@@ -2,10 +2,12 @@ package provider
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strings"
@@ -161,14 +163,19 @@ func runJSONLines(ctx context.Context, cmd *exec.Cmd, stdin string, onLine func(
 		}
 	}()
 
-	sc := bufio.NewScanner(stdout)
-	sc.Buffer(make([]byte, 1024*1024), 16*1024*1024)
-	for sc.Scan() {
-		line := sc.Bytes()
-		if len(line) == 0 {
-			continue
+	// No line length limit: an image the agent opened comes on one line.
+	br := bufio.NewReaderSize(stdout, 1<<20)
+	for {
+		line, err := br.ReadBytes('\n')
+		if line = bytes.TrimRight(line, "\r\n"); len(line) > 0 {
+			onLine(line)
 		}
-		onLine(line)
+		if err != nil {
+			if err != io.EOF {
+				slog.Warn("reading agent output failed", "error", err)
+			}
+			break
+		}
 	}
 	// Drain anything left so Wait doesn't block on a full pipe.
 	_, _ = io.Copy(io.Discard, stdout)
