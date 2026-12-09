@@ -197,3 +197,38 @@ func TestRunEndsWhenWaitedOnSubAgentFinishedOnDisk(t *testing.T) {
 		t.Fatalf("content %q", resp.Content)
 	}
 }
+
+// Resuming a session whose last run was cut off: the CLI reports the
+// stopped job and an empty no-turn result before answering our message.
+// The run must stay open to messages sent while it works.
+func TestResumeNoticeDoesNotCloseTheRun(t *testing.T) {
+	c := NewClaudeCLI("test-model", "")
+	stdin := &fakeStdin{}
+	ss := &steerSession{stdin: stdin}
+	closedAtAnswer := true
+	onStatus := func(s string) {
+		if strings.HasPrefix(s, "TURN_RESULT:") {
+			ss.mu.Lock()
+			closedAtAnswer = ss.closed
+			ss.mu.Unlock()
+		}
+	}
+	cmd := streamJSONCmd(
+		`{"type":"system","subtype":"task_notification","task_id":"b1","status":"stopped"}`,
+		`{"type":"system","subtype":"init","session_id":"s1"}`,
+		`{"type":"result","subtype":"success","is_error":false,"result":"","num_turns":0}`,
+		`{"type":"system","subtype":"init","session_id":"s1"}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"Hi!"}]}}`,
+		`{"type":"result","subtype":"success","is_error":false,"result":"Hi!","num_turns":1}`,
+	)
+	resp, err := c.executeCmd(context.Background(), cmd, onStatus, ss)
+	if err != nil {
+		t.Fatalf("executeCmd: %v", err)
+	}
+	if closedAtAnswer {
+		t.Fatal("the run was closed to new messages before it answered")
+	}
+	if !stdin.closed || resp.Content != "Hi!" {
+		t.Fatalf("closed=%v content=%q", stdin.closed, resp.Content)
+	}
+}

@@ -428,6 +428,7 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 				OutputTokens int `json:"output_tokens"`
 			} `json:"usage"`
 			ResultText    string          `json:"result"`
+			NumTurns      *int            `json:"num_turns"`
 			Subtype       string          `json:"subtype"`
 			IsError       bool            `json:"is_error"`
 			RateLimitInfo json.RawMessage `json:"rate_limit_info"`
@@ -525,6 +526,14 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 			// omits the result field entirely, so an empty text here means
 			// there is no answer to deliver — remember why, and never
 			// report it as a completed turn.
+			// Resuming a session whose last run was cut off, the CLI first
+			// settles what that run left behind (a stopped background
+			// job's notice) and reports an empty result for it — no model
+			// turn, before it reads our message. That is not our answer:
+			// taking it for one closed the run to further messages.
+			if ss != nil && !event.IsError && event.ResultText == "" && event.NumTurns != nil && *event.NumTurns == 0 {
+				continue
+			}
 			totalInput += event.Usage.InputTokens
 			totalOutput += event.Usage.OutputTokens
 			if event.StartupFailure == "resume_target_not_found" {
