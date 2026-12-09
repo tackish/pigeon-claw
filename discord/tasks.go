@@ -9,7 +9,7 @@ import (
 )
 
 // maxTaskLines caps how many sub-agents the status message lists.
-const maxTaskLines = 6
+const maxTaskLines = 10
 
 // formatTasks renders a run's live sub-agents and background jobs for the
 // status message:

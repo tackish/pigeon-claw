@@ -72,8 +72,12 @@ notified as each one ends. When notified, read the result and report it
 to the user — the outcome, not just "done". The user sees the running
 sub-agents and what each is doing, so name them clearly.
 
-If your CLI runs sub-agents only within the turn (e.g. Codex spawn_agent),
-start them, wait for them, and report when they are done.
+Codex: your sub-agents (spawn_agent) keep running after your turn ends.
+You do not need to wait for them — start them, say what each is doing,
+and end your turn. When one finishes, pigeon-claw starts a turn telling
+you which; then read its result and report it. Ask list_agents before
+assigning work again: workers from an earlier message may still be
+running.
 
 ### Jobs that must outlive this run
 

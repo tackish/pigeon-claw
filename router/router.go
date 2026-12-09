@@ -214,6 +214,29 @@ func (r *Router) Steer(channelID, content string) bool {
 	return false
 }
 
+// StopWorkers stops the sub-agents of the channel's agent sessions that
+// keep running between turns (Codex's), returning how many it stopped.
+func (r *Router) StopWorkers(ctx context.Context, channelID string) int {
+	sess := r.sessions.GetOrCreate(channelID)
+	stopped := 0
+	for _, p := range r.providers {
+		ws, ok := p.(provider.WorkerStopper)
+		if !ok {
+			continue
+		}
+		n, ok := sess.NativeSession(p.Name())
+		if !ok || n.ID == "" {
+			continue
+		}
+		count, err := ws.StopWorkers(ctx, n.ID)
+		if err != nil {
+			slog.Warn("stopping workers failed", "channel", channelID, "agent", p.Name(), "error", err)
+		}
+		stopped += count
+	}
+	return stopped
+}
+
 func (r *Router) tryProvider(
 	ctx context.Context,
 	channelID string,

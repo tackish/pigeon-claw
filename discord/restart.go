@@ -118,8 +118,14 @@ func (h *Handler) holdDuringShutdown(s *discordgo.Session, m *discordgo.MessageC
 
 // resumeNote is what the agent is told in place of a request a restart cut
 // off. Its session holds everything it did up to that point.
+const resumeNotePrefix = "[pigeon-claw] pigeon-claw가 재시작되면서"
+
 func resumeNote(original string) string {
-	return "[pigeon-claw] pigeon-claw가 재시작되면서 아래 요청을 처리하던 실행이 중단됐습니다. " +
+	// A request cut off a second time already carries the note.
+	if strings.HasPrefix(original, resumeNotePrefix) {
+		return original
+	}
+	return resumeNotePrefix + " 아래 요청을 처리하던 실행이 중단됐습니다. " +
 		"세션 기록에서 어디까지 했는지 확인하고, 이미 끝난 단계는 반복하지 말고 남은 일을 이어서 끝내 주세요. " +
 		"중단된 백그라운드 작업이나 서브에이전트가 있었다면 결과가 남았는지 확인하고 필요하면 다시 시작하세요.\n\n" +
 		"원래 요청:\n" + original

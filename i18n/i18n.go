@@ -21,7 +21,7 @@ var langs = map[string]Messages{
 		Help: "**pigeon-claw 명령어**\n" +
 			"| 명령어 | 설명 |\n|---|---|\n" +
 			"| `!reset` | 현재 채널 세션 초기화 |\n" +
-			"| `!cancel` | 처리 중인 요청 + 대기열 취소 |\n" +
+			"| `!cancel` | 처리 중인 요청 + 대기열 취소 (`!cancel all`: Codex 서브에이전트까지) |\n" +
 			"| `!update` | 최신 릴리스로 업데이트 후 재시작 |\n" +
 			"| `!status` | provider·모델, 처리/대기 현황, 마지막 에러 |\n" +
 			"| `!usage` | 에이전트별 사용량 지금 다시 읽기 (평소엔 봇 상태·응답 아래에 표시) |\n" +
@@ -42,7 +42,7 @@ var langs = map[string]Messages{
 		Help: "**pigeon-claw コマンド**\n" +
 			"| コマンド | 説明 |\n|---|---|\n" +
 			"| `!reset` | セッションリセット |\n" +
-			"| `!cancel` | 実行中のリクエストと待機列をキャンセル |\n" +
+			"| `!cancel` | 実行中のリクエストと待機列をキャンセル (`!cancel all`: Codex のサブエージェントも) |\n" +
 			"| `!update` | 最新リリースに更新して再起動 |\n" +
 			"| `!status` | プロバイダー・モデル、処理/待機、最後のエラー |\n" +
 			"| `!model` | このチャンネルのエージェント・モデルを選択 (会話は継続) |\n" +
@@ -60,7 +60,7 @@ var langs = map[string]Messages{
 		Help: "**pigeon-claw 命令**\n" +
 			"| 命令 | 说明 |\n|---|---|\n" +
 			"| `!reset` | 重置会话 |\n" +
-			"| `!cancel` | 取消当前请求和等待队列 |\n" +
+			"| `!cancel` | 取消当前请求和等待队列 (`!cancel all`: 连同 Codex 子代理) |\n" +
 			"| `!update` | 更新到最新版本并重启 |\n" +
 			"| `!status` | provider·模型、处理/等待、最近错误 |\n" +
 			"| `!model` | 选择此频道的代理和模型 (对话继续) |\n" +
@@ -81,7 +81,7 @@ var defaultMessages = Messages{
 	Help: "**pigeon-claw Commands**\n" +
 		"| Command | Description |\n|---|---|\n" +
 		"| `!reset` | Reset channel session |\n" +
-		"| `!cancel` | Cancel the running request and the queue |\n" +
+		"| `!cancel` | Cancel the running request and the queue (`!cancel all`: Codex sub-agents too) |\n" +
 		"| `!update` | Update to the latest release and restart |\n" +
 		"| `!status` | Providers, models, queue and last error |\n" +
 		"| `!usage` | Re-read every agent's usage now (it is always in the bot status and reply footers) |\n" +

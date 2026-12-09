@@ -218,3 +218,9 @@ type DefaultModeler interface {
 type PlanReporter interface {
 	Plan() string
 }
+
+// WorkerStopper is an agent whose sub-agents can outlive the turn that
+// started them, and can be stopped on their own.
+type WorkerStopper interface {
+	StopWorkers(ctx context.Context, sessionID string) (int, error)
+}

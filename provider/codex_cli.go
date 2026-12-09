@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +21,24 @@ import (
 type CodexCLI struct {
 	modelSetting
 	models modelCache
+
+	srvOnce sync.Once
+	srv     *codexServer
+}
+
+// appServer is the long-lived Codex server runs go through (codex_server.go).
+func (c *CodexCLI) appServer() *codexServer {
+	c.srvOnce.Do(func() { c.srv = newCodexServer() })
+	return c.srv
+}
+
+// Steer hands a message to the run working on sessionID, if one is live.
+func (c *CodexCLI) Steer(sessionID, message string) bool {
+	if sessionID == "" {
+		return false
+	}
+	r := c.appServer().run(sessionID)
+	return r != nil && r.steer(message)
 }
 
 // NewCodexCLI builds the provider. An empty model passes no -m flag, so
@@ -62,7 +82,22 @@ func (c *CodexCLI) SendWithStatus(ctx context.Context, systemPrompt string, mess
 	return c.SendWithSession(ctx, SessionRequest{SystemPrompt: systemPrompt, Message: sb.String(), OnStatus: onStatus})
 }
 
+// SendWithSession runs the request on pigeon-claw's Codex app server,
+// falling back to a one-off `codex exec` when the server is unavailable.
+// PIGEON_CODEX_EXEC=1 forces exec.
 func (c *CodexCLI) SendWithSession(ctx context.Context, req SessionRequest) (*Response, error) {
+	if os.Getenv("PIGEON_CODEX_EXEC") != "1" {
+		resp, err := c.sendViaServer(ctx, req)
+		if !errors.Is(err, errNoCodexServer) {
+			return resp, err
+		}
+		slog.Warn("codex app server unavailable, running codex exec", "error", err)
+	}
+	return c.sendViaExec(ctx, req)
+}
+
+// sendViaExec runs one turn as `codex exec`. Its sub-agents end with it.
+func (c *CodexCLI) sendViaExec(ctx context.Context, req SessionRequest) (*Response, error) {
 	images, cleanup := writeTempImages(req.Images)
 	defer cleanup()
 

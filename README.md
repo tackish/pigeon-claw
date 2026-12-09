@@ -249,7 +249,7 @@ Agent runs have no time limit; `!cancel` stops one. Whatever the agent writes re
 └ general-purpose · 실험 B — Reading results.csv (7m55s, tool 9)
 ```
 
-When Claude Code sends sub-agents or commands to the background, the run stays open after its first answer until they all finish. Each one that ends is reported to the agent, which takes in the result and answers again — that answer is posted like any other. You can keep writing meanwhile; your messages reach the same run. Codex runs its sub-agents within the turn and reports when it is done. A request that ran for 3 minutes or more mentions you when it finishes.
+When Claude Code sends sub-agents or commands to the background, the run stays open after its first answer until they all finish. Each one that ends is reported to the agent, which takes in the result and answers again — that answer is posted like any other. You can keep writing meanwhile; your messages reach the same run. Codex runs the same way through a long-lived `codex app-server` that pigeon-claw starts on its own socket (`~/.pigeon-claw/codex.sock`, log in `codex-server.log`) — as the Codex app does — instead of one `codex exec` per message. Its sub-agents keep working after the turn that started them, a message sent mid-turn reaches Codex at once, and when a sub-agent finishes pigeon-claw asks Codex to report it. The server outlives a pigeon-claw restart, so do its sub-agents; the next run picks them up. A session the bot is done with is let go about a minute later, so it opens in a terminal or the Codex app again. The server restarts by itself after you sign in to Codex again, once nothing runs on it. `PIGEON_CODEX_EXEC=1` goes back to `codex exec`, which is also used when the server cannot start. A request that ran for 3 minutes or more mentions you when it finishes.
 
 Restarting pigeon-claw (`pigeon-claw restart`, `!update`, a brew upgrade) does not drop work. The running request is stopped and the channel told (⏸️); after the restart the agent is asked to pick it up where its session shows it stopped, and the messages queued behind it run as sent. A message sent right after a restart waits up to ~40 seconds for the stopped run to let go of its session.
 
@@ -301,7 +301,7 @@ Type these in any channel the bot is active in:
 | Command | Description | Example |
 |---|---|---|
 | `!reset` | Start the channel's conversation over (keeps the agent/model choice) | `!reset` |
-| `!cancel` | Cancel the running request and the queue | `!cancel` |
+| `!cancel` | Cancel the running request and the queue. Codex sub-agents keep working; `!cancel all` stops them too | `!cancel`, `!cancel all` |
 | `!status` | Agent, folder, sessions, usage, queue and last error | `!status` |
 | `!model` | Pick this channel's agent and model from a dropdown | `!model` |
 | `!model <model>` | Switch to the agent that runs that model and set it | `!model gpt-5.5` |

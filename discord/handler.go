@@ -557,22 +557,33 @@ func (h *Handler) handleBuiltinCommand(s *discordgo.Session, m *discordgo.Messag
 		go h.handleUpdate(s, m.ChannelID)
 		return true
 
-	case content == "!cancel":
+	case content == "!cancel" || content == "!cancel all":
 		// Cancelling the running request while its follow-ups go ahead
 		// anyway is not what anyone means by cancel — drop those too.
 		dropped := h.queueFor(m.ChannelID).drop()
+		var parts []string
 		if cancel, ok := h.cancelFuncs.LoadAndDelete(m.ChannelID); ok {
 			cancel.(context.CancelFunc)()
-			msg := "-# 현재 요청을 취소했습니다."
-			if dropped > 0 {
-				msg += fmt.Sprintf(" 대기 중이던 %d개도 취소했습니다.", dropped)
-			}
-			s.ChannelMessageSend(m.ChannelID, msg)
-		} else if dropped > 0 {
-			s.ChannelMessageSend(m.ChannelID, fmt.Sprintf("-# 대기 중이던 요청 %d개를 취소했습니다.", dropped))
-		} else {
-			s.ChannelMessageSend(m.ChannelID, "-# 처리 중인 요청이 없습니다.")
+			parts = append(parts, "현재 요청을 취소했습니다.")
 		}
+		if dropped > 0 {
+			parts = append(parts, fmt.Sprintf("대기 중이던 요청 %d개도 취소했습니다.", dropped))
+		}
+		// Codex's workers live in its server, not in the request: a plain
+		// cancel stops the turn and leaves them working.
+		if content == "!cancel all" {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			if n := h.router.StopWorkers(ctx, m.ChannelID); n > 0 {
+				parts = append(parts, fmt.Sprintf("서브에이전트 %d개도 멈췄습니다.", n))
+			}
+			cancel()
+		} else if len(parts) > 0 && h.router.AgentFor(m.ChannelID) == "codex-cli" {
+			parts = append(parts, "진행 중이던 서브에이전트는 계속 돕니다 — 모두 멈추려면 `!cancel all`.")
+		}
+		if len(parts) == 0 {
+			parts = append(parts, "처리 중인 요청이 없습니다.")
+		}
+		s.ChannelMessageSend(m.ChannelID, "-# "+strings.Join(parts, " "))
 		return true
 
 	case content == "!status":

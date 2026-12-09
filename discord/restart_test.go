@@ -78,3 +78,10 @@ func TestShutdownKeepsUnreadSaves(t *testing.T) {
 		t.Fatalf("saved = %+v", saved)
 	}
 }
+
+func TestResumeNoteIsNotNested(t *testing.T) {
+	once := resumeNote("run the experiments")
+	if resumeNote(once) != once {
+		t.Fatal("a request interrupted twice must not be wrapped twice")
+	}
+}

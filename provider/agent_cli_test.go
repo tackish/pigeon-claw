@@ -7,7 +7,7 @@ import (
 
 // Captured from `codex exec --json` (codex-cli 0.174.0). The first item is
 // a config warning Codex reports as an "error" item while carrying on.
-const codexRun = `{"type":"thread.started","thread_id":"00000000-0000-4000-8000-000000000001"}
+const codexExecRun = `{"type":"thread.started","thread_id":"00000000-0000-4000-8000-000000000001"}
 {"type":"item.completed","item":{"id":"item_0","type":"error","message":"loading hooks from both /Users/x/.codex/hooks.json and /Users/x/.codex/config.toml; prefer a single representation for this layer"}}
 {"type":"turn.started"}
 {"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"ls -la","status":"in_progress"}}
@@ -19,7 +19,7 @@ const codexRun = `{"type":"thread.started","thread_id":"00000000-0000-4000-8000-
 func TestCodexStreamParsesARun(t *testing.T) {
 	var statuses []string
 	p := &codexStream{onStatus: func(s string) { statuses = append(statuses, s) }}
-	for _, l := range strings.Split(codexRun, "\n") {
+	for _, l := range strings.Split(codexExecRun, "\n") {
 		p.handle([]byte(l))
 	}
 	resp := p.response()
