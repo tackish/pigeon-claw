@@ -301,7 +301,9 @@ Type these in any channel the bot is active in:
 | Command | Description | Example |
 |---|---|---|
 | `!reset` | Start the channel's conversation over (keeps the agent/model choice) | `!reset` |
+| `!new [agent]` | Start the channel over on a new session that works in `~/pigeon-claw-sessions/<agent>` (made if missing; one folder per agent — switching agents there moves to that agent's folder). Runs after the request in progress | `!new`, `!new codex` |
 | `!cancel` | Cancel the running request and the queue. Codex sub-agents keep working; `!cancel all` stops them too | `!cancel`, `!cancel all` |
+| `!compact` | Compact the current agent's session: the agent summarizes the conversation and carries on from the summary, so later requests send fewer tokens. Runs after the request in progress; the session file keeps the full history | `!compact` |
 | `!status` | Agent, folder, sessions, usage, queue and last error | `!status` |
 | `!model` | Pick this channel's agent and model from a dropdown | `!model` |
 | `!model <model>` | Switch to the agent that runs that model and set it | `!model gpt-5.5` |

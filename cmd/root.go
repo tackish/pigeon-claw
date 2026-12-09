@@ -104,7 +104,9 @@ Discord Commands (full list: !help):
   !channels              List the channels the bot answers in
   !channel add <id>      Answer in another channel too (no restart)
   !status                Agent, sessions, usage, queue
+  !new [agent]           New session in ~/pigeon-claw-sessions/<agent>
   !reset / !cancel       Start over / cancel the running request (!cancel all: Codex sub-agents too)
+  !compact               Compact the agent session into a summary to save tokens
 
 Config: ~/.pigeon-claw/config (created by init wizard)
 Sessions: ~/.pigeon-claw/sessions/

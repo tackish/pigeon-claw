@@ -135,7 +135,11 @@ func sessionDir(sa provider.SessionAware, sess *session.Session, native session.
 			return native.Dir
 		}
 	}
-	if dir := sess.GetLastDir(); dir != "" {
+	agent := ""
+	if p, ok := sa.(provider.Provider); ok {
+		agent = p.Name()
+	}
+	if dir := startDir(sess, agent); dir != "" {
 		return dir
 	}
 	home, _ := os.UserHomeDir()

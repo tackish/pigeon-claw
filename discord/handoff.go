@@ -99,7 +99,7 @@ func (h *Handler) needsSessionChoice(channelID, agent string) bool {
 // sessionChoice builds the "existing or new session?" question for agent.
 // Sessions from the folder the channel works in now come first.
 func (h *Handler) sessionChoice(channelID, mode, agent, spec string) *discordgo.MessageSend {
-	dir := h.router.GetSessions().GetOrCreate(channelID).GetLastDir()
+	dir := h.router.StartDir(channelID, agent)
 	var sessions []offeredSession
 	for _, o := range h.listAgentSessions(60) {
 		if o.agent == agent {

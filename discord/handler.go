@@ -217,6 +217,14 @@ func (h *Handler) runGuarded(s *discordgo.Session, m *discordgo.MessageCreate) {
 		h.runHandoff(s, m)
 		return
 	}
+	if m.Content == internalCompact {
+		h.runCompact(s, m)
+		return
+	}
+	if strings.HasPrefix(m.Content, internalNew) {
+		h.runNewSession(s, m)
+		return
+	}
 	h.processRequest(s, m)
 }
 
@@ -590,6 +598,14 @@ func (h *Handler) handleBuiltinCommand(s *discordgo.Session, m *discordgo.Messag
 		h.sendStatus(s, m.ChannelID)
 		return true
 
+	case content == "!compact":
+		h.queueCompact(s, m.ChannelID)
+		return true
+
+	case content == "!new" || strings.HasPrefix(content, "!new "):
+		h.queueNewSession(s, m.ChannelID, strings.TrimSpace(strings.TrimPrefix(content, "!new")))
+		return true
+
 	case content == "!model":
 		h.sendModelPicker(s, m.ChannelID)
 		return true
@@ -810,6 +826,15 @@ func modelOption(desc string) []*discordgo.ApplicationCommandOption {
 var slashCommands = []*discordgo.ApplicationCommand{
 	{Name: "help", Description: "Show available commands"},
 	{Name: "reset", Description: "Reset current channel session"},
+	{
+		Name:        "new",
+		Description: "Start over on a new session in ~/pigeon-claw-sessions/<agent>",
+		Options: []*discordgo.ApplicationCommandOption{{
+			Type: discordgo.ApplicationCommandOptionString, Name: "agent",
+			Description: "Agent for the new session (empty: this channel's)",
+			Choices:     agentChoices,
+		}},
+	},
 	{Name: "cancel", Description: "Cancel the current request"},
 	{Name: "update", Description: "Update pigeon-claw to the latest release and restart"},
 	{Name: "status", Description: "Show providers, models, queue and last error"},
@@ -836,6 +861,7 @@ var slashCommands = []*discordgo.ApplicationCommand{
 	},
 	{Name: "channels", Description: "List the channels this bot answers in"},
 	{Name: "usage", Description: "Show every agent's subscription usage now"},
+	{Name: "compact", Description: "Compact this channel's agent session into a summary to save tokens"},
 	{
 		Name:        "channel",
 		Description: "List, add or remove the channels this bot answers in",

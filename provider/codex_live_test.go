@@ -219,3 +219,30 @@ func TestLiveCodexStopWorkers(t *testing.T) {
 		t.Fatalf("StopWorkers = %d, %v; want 1", n, err)
 	}
 }
+
+// !compact: the thread is compacted in the server, and carries on after.
+func TestLiveCodexCompact(t *testing.T) {
+	c, dir := liveCodex(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	resp, err := c.SendWithSession(ctx, SessionRequest{Dir: dir, OnStatus: (&liveLog{}).on,
+		Message: "Remember the code word PINEAPPLE. Reply with just OK."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.Compact(ctx, resp.SessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Before == 0 {
+		t.Error("no context size before compaction")
+	}
+	resp2, err := c.SendWithSession(ctx, SessionRequest{Dir: dir, SessionID: resp.SessionID, OnStatus: (&liveLog{}).on,
+		Message: "What was the code word? Reply with just the word."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.ToUpper(resp2.Content), "PINEAPPLE") {
+		t.Fatalf("lost the conversation: %q", resp2.Content)
+	}
+}

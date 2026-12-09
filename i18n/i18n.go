@@ -21,7 +21,9 @@ var langs = map[string]Messages{
 		Help: "**pigeon-claw 명령어**\n" +
 			"| 명령어 | 설명 |\n|---|---|\n" +
 			"| `!reset` | 현재 채널 세션 초기화 |\n" +
+			"| `!new [agent]` | 새 세션으로 시작 (`~/pigeon-claw-sessions/<에이전트>` 폴더에서) |\n" +
 			"| `!cancel` | 처리 중인 요청 + 대기열 취소 (`!cancel all`: Codex 서브에이전트까지) |\n" +
+			"| `!compact` | 지금 에이전트 세션을 요약으로 압축해 이후 요청의 토큰 절약 |\n" +
 			"| `!update` | 최신 릴리스로 업데이트 후 재시작 |\n" +
 			"| `!status` | provider·모델, 처리/대기 현황, 마지막 에러 |\n" +
 			"| `!usage` | 에이전트별 사용량 지금 다시 읽기 (평소엔 봇 상태·응답 아래에 표시) |\n" +
@@ -42,7 +44,9 @@ var langs = map[string]Messages{
 		Help: "**pigeon-claw コマンド**\n" +
 			"| コマンド | 説明 |\n|---|---|\n" +
 			"| `!reset` | セッションリセット |\n" +
+			"| `!new [agent]` | 新しいセッションで開始 (`~/pigeon-claw-sessions/<エージェント>` フォルダで) |\n" +
 			"| `!cancel` | 実行中のリクエストと待機列をキャンセル (`!cancel all`: Codex のサブエージェントも) |\n" +
+			"| `!compact` | 現在のエージェントのセッションを要約に圧縮してトークンを節約 |\n" +
 			"| `!update` | 最新リリースに更新して再起動 |\n" +
 			"| `!status` | プロバイダー・モデル、処理/待機、最後のエラー |\n" +
 			"| `!model` | このチャンネルのエージェント・モデルを選択 (会話は継続) |\n" +
@@ -60,7 +64,9 @@ var langs = map[string]Messages{
 		Help: "**pigeon-claw 命令**\n" +
 			"| 命令 | 说明 |\n|---|---|\n" +
 			"| `!reset` | 重置会话 |\n" +
+			"| `!new [agent]` | 开始新会话 (在 `~/pigeon-claw-sessions/<代理>` 文件夹中) |\n" +
 			"| `!cancel` | 取消当前请求和等待队列 (`!cancel all`: 连同 Codex 子代理) |\n" +
+			"| `!compact` | 将当前代理的会话压缩为摘要以节省 token |\n" +
 			"| `!update` | 更新到最新版本并重启 |\n" +
 			"| `!status` | provider·模型、处理/等待、最近错误 |\n" +
 			"| `!model` | 选择此频道的代理和模型 (对话继续) |\n" +
@@ -81,7 +87,9 @@ var defaultMessages = Messages{
 	Help: "**pigeon-claw Commands**\n" +
 		"| Command | Description |\n|---|---|\n" +
 		"| `!reset` | Reset channel session |\n" +
+		"| `!new [agent]` | Start over on a new session, in `~/pigeon-claw-sessions/<agent>` |\n" +
 		"| `!cancel` | Cancel the running request and the queue (`!cancel all`: Codex sub-agents too) |\n" +
+		"| `!compact` | Compact the current agent's session into a summary, so later requests send fewer tokens |\n" +
 		"| `!update` | Update to the latest release and restart |\n" +
 		"| `!status` | Providers, models, queue and last error |\n" +
 		"| `!usage` | Re-read every agent's usage now (it is always in the bot status and reply footers) |\n" +
