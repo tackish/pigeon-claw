@@ -2,6 +2,8 @@ package provider
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -102,6 +104,20 @@ func (t *taskTracker) stop(id string) {
 	t.remove(id)
 	delete(t.background, id)
 	t.emit()
+}
+
+// pendingList is the background jobs still running, for a check from
+// outside the stream (see agentsFinishedOnDisk).
+func (t *taskTracker) pendingList() []Task {
+	var out []Task
+	for id := range t.background {
+		if task, ok := t.tasks[id]; ok {
+			out = append(out, *task)
+		} else {
+			out = append(out, Task{ID: id})
+		}
+	}
+	return out
 }
 
 // pendingBackground is how many background jobs are still running.
@@ -277,4 +293,41 @@ func (t *taskTracker) handleCodex(raw json.RawMessage, completed bool) {
 	if changed {
 		t.emit()
 	}
+}
+
+// agentsFinishedOnDisk reports whether every pending task is a sub-agent
+// that Claude has recorded as finished. Claude keeps a record per
+// sub-agent next to the session; when the stream never said one ended,
+// that record still does, and the run must not wait for it for ever.
+func agentsFinishedOnDisk(sessionID string, pending []Task) bool {
+	if sessionID == "" || len(pending) == 0 {
+		return false
+	}
+	home, _ := os.UserHomeDir()
+	for _, t := range pending {
+		if t.Kind != "agent" || t.ID == "" {
+			return false
+		}
+		matches, _ := filepath.Glob(filepath.Join(home, ".claude", "projects", "*", sessionID, "subagents", "agent-"+t.ID+".meta.json"))
+		if len(matches) == 0 {
+			return false
+		}
+		var meta struct {
+			Finished bool `json:"finished"`
+		}
+		b, err := os.ReadFile(matches[0])
+		if err != nil || json.Unmarshal(b, &meta) != nil || !meta.Finished {
+			return false
+		}
+	}
+	return true
+}
+
+// taskIDs lists tasks for a log line: "id (kind: description)".
+func taskIDs(tasks []Task) []string {
+	out := make([]string, 0, len(tasks))
+	for _, t := range tasks {
+		out = append(out, t.ID+" ("+t.Kind+": "+t.Description+")")
+	}
+	return out
 }

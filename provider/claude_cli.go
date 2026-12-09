@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strings"
@@ -249,6 +250,14 @@ func (c *ClaudeCLI) SendWithStatus(ctx context.Context, systemPrompt string, mes
 // pushed to the caller immediately via a TURN_RESULT status, and the
 // first result closes stdin so the CLI exits after draining any
 // buffered steered messages.
+// pendingCheckEvery is how often a run waiting on background work checks
+// whether it is really still going; pendingKillAfter is how long the CLI
+// then gets to exit on its own.
+var (
+	pendingCheckEvery = time.Minute
+	pendingKillAfter  = 2 * time.Minute
+)
+
 func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus StatusCallback, ss *steerSession) (*Response, error) {
 	// Put claude-cli in its own process group so we can kill JUST it on
 	// timeout without reaping legitimate long-running child processes
@@ -328,6 +337,56 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 	tasks := newTaskTracker(onStatus)
 	var turns atomic.Int64 // turns started; a pending close checks it
 	waiting := false       // a result is out, background work is not
+	// While the run waits on background work, check now and then whether
+	// it is really still going (see agentsFinishedOnDisk). The tracker
+	// belongs to this loop; the check reads a copy.
+	var pendingMu sync.Mutex
+	var pending []Task
+	var runSession string
+	setPending := func() {
+		pendingMu.Lock()
+		pending = tasks.pendingList()
+		pendingMu.Unlock()
+	}
+	watchDone := make(chan struct{})
+	defer close(watchDone)
+	watching := false
+	checkEvery, killAfter := pendingCheckEvery, pendingKillAfter
+	watchPending := func() {
+		if watching || ss == nil {
+			return
+		}
+		watching = true
+		go func() {
+			tick := time.NewTicker(checkEvery)
+			defer tick.Stop()
+			for {
+				select {
+				case <-watchDone:
+					return
+				case <-tick.C:
+				}
+				pendingMu.Lock()
+				snap, sid := append([]Task(nil), pending...), runSession
+				pendingMu.Unlock()
+				if len(snap) == 0 || !agentsFinishedOnDisk(sid, snap) {
+					continue
+				}
+				slog.Warn("claude run waited on sub-agents that had already finished; ending it",
+					"session_id", sid, "tasks", taskIDs(snap))
+				ss.shutdown()
+				// If the CLI still waits on them itself, stop it.
+				select {
+				case <-watchDone:
+				case <-time.After(killAfter):
+					if cmd.Process != nil {
+						cmd.Process.Kill()
+					}
+				}
+				return
+			}
+		}()
+	}
 	closeIfIdle := func() {
 		// The last background job finished: the CLI should start a turn
 		// to report it. If none starts, end the run anyway.
@@ -346,7 +405,8 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 		}
 
 		var event struct {
-			Type string `json:"type"`
+			Type      string `json:"type"`
+			SessionID string `json:"session_id"`
 			// Set on events from inside a sub-agent.
 			ParentToolUseID string `json:"parent_tool_use_id"`
 			Content         string `json:"content"`
@@ -380,9 +440,17 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 			continue
 		}
 
+		if event.SessionID != "" {
+			pendingMu.Lock()
+			runSession = event.SessionID
+			pendingMu.Unlock()
+		}
 		switch event.Type {
 		case "system":
-			if tasks.handleClaude([]byte(line)) && ss != nil && waiting && tasks.pendingBackground() == 0 {
+			if tasks.handleClaude([]byte(line)) && waiting {
+				setPending()
+			}
+			if ss != nil && waiting && tasks.pendingBackground() == 0 {
 				waiting = false
 				closeIfIdle()
 			}
@@ -488,6 +556,9 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 					// The agent is waiting on background work: keep
 					// the run open so it hears back and reports.
 					waiting = true
+					setPending()
+					watchPending()
+					slog.Info("claude run waiting on background work", "tasks", taskIDs(tasks.pendingList()))
 					if onStatus != nil {
 						onStatus(fmt.Sprintf("⏳ 백그라운드 작업 %d개 진행 중 — 끝나면 에이전트가 이어서 보고합니다", n))
 					}

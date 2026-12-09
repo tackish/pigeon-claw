@@ -2,8 +2,11 @@ package provider
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The shape seen from claude CLI: the agent sends a worker to the
@@ -146,5 +149,51 @@ func TestStoppedBackgroundCommandDoesNotHoldTheRun(t *testing.T) {
 	}
 	if !stdin.closed {
 		t.Fatal("the run kept waiting for a background command the agent had stopped")
+	}
+}
+
+// The stream never says a background sub-agent ended, but Claude's own
+// record of it does: the run ends instead of waiting for ever.
+func TestRunEndsWhenWaitedOnSubAgentFinishedOnDisk(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".claude", "projects", "-work", "sess-1", "subagents")
+	os.MkdirAll(dir, 0o755)
+	meta := filepath.Join(dir, "agent-a1.meta.json")
+	os.WriteFile(meta, []byte(`{"finished":false}`), 0o644)
+
+	oldEvery, oldKill := pendingCheckEvery, pendingKillAfter
+	pendingCheckEvery, pendingKillAfter = 50*time.Millisecond, 200*time.Millisecond
+	defer func() { pendingCheckEvery, pendingKillAfter = oldEvery, oldKill }()
+
+	c := NewClaudeCLI("test-model", "")
+	stdin := &fakeStdin{}
+	ss := &steerSession{stdin: stdin}
+	cmd := streamJSONCmd(
+		`{"type":"system","subtype":"init","session_id":"sess-1"}`,
+		`{"type":"system","subtype":"task_started","task_id":"a1","task_type":"local_agent","is_backgrounded":true}`,
+		`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"a1","task_type":"local_agent","description":"worker"}]}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"launched"}]}}`,
+		`{"type":"result","subtype":"success","result":"launched"}`,
+	)
+	cmd.Args[2] += "\nsleep 30" // the CLI stays up, as if waiting itself
+
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		os.WriteFile(meta, []byte(`{"finished":true}`), 0o644)
+	}()
+	start := time.Now()
+	resp, err := c.executeCmd(context.Background(), cmd, func(string) {}, ss)
+	if err != nil {
+		t.Fatalf("executeCmd: %v", err)
+	}
+	ss.mu.Lock()
+	closed := ss.closed
+	ss.mu.Unlock()
+	if !closed || time.Since(start) > 10*time.Second {
+		t.Fatalf("the run did not end (closed=%v after %s)", closed, time.Since(start))
+	}
+	if resp.Content != "launched" {
+		t.Fatalf("content %q", resp.Content)
 	}
 }

@@ -340,7 +340,11 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 		}
 	}()
 
-	onStatus := func(status string) {
+	// applyStatus takes one update from the agent: posts its words and
+	// pictures, or records progress for the next edit of the status
+	// message (dirty). Runs on the status goroutine below, in order.
+	dirty := false
+	applyStatus := func(status string) {
 		// A turn finished while the run continues (steered messages
 		// pending) — deliver its text to the channel right away.
 		if strings.HasPrefix(status, "TURN_RESULT:") {
@@ -410,14 +414,48 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 			lastStatus = status
 		}
 		lastActivity = time.Now()
-		// Keep the checklist and sub-agents: this edit replaces the ticker's.
-		if statusMsgID != "" {
-			s.ChannelMessageEdit(m.ChannelID, statusMsgID, renderStatus())
-		}
+		dirty = true
 	}
 
+	// The agent's updates reach Discord through one goroutine, in order.
+	// Posting from the agent's own reading loop meant a slow or
+	// rate-limited Discord stopped the bot from reading the agent at all
+	// — it then missed that the run was over. Updates that pile up meanwhile
+	// go out together, with one edit of the status message.
+	updates := newStatusQueue()
+	updatesDone := make(chan struct{})
+	go func() {
+		defer close(updatesDone)
+		for {
+			batch, ok := updates.wait()
+			if !ok {
+				return
+			}
+			for _, st := range batch {
+				applyStatus(st)
+			}
+			statusMu.Lock()
+			text, edit := "", dirty && statusMsgID != ""
+			if edit {
+				dirty = false
+				text = renderStatus()
+			}
+			statusMu.Unlock()
+			if edit {
+				// Keep the checklist and sub-agents: this edit replaces the ticker's.
+				s.ChannelMessageEdit(m.ChannelID, statusMsgID, text)
+			}
+		}
+	}()
+
 	// Route to LLM
-	result := h.router.HandleWithAttachments(ctx, m.ChannelID, m.Content, attachments, onStatus)
+	result := h.router.HandleWithAttachments(ctx, m.ChannelID, m.Content, attachments, updates.push)
+	updates.close()
+	select {
+	case <-updatesDone:
+	case <-time.After(2 * time.Minute):
+		slog.Warn("discord still posting the agent's updates; finishing the request anyway", "channel", m.ChannelID)
+	}
 
 	// Stop elapsed time updater and clean up status messages
 	close(statusDone)
@@ -912,14 +950,34 @@ var slashCommands = []*discordgo.ApplicationCommand{
 	},
 }
 
+// slashRetries and slashRetryDelay pace the attempts to register the
+// slash commands when Discord can't be reached.
+var (
+	slashRetries    = 5
+	slashRetryDelay = 15 * time.Second
+)
+
 func (h *Handler) RegisterSlashCommands(s *discordgo.Session) {
 	for _, guild := range s.State.Guilds {
 		// One call replaces the guild's whole set. Deleting and creating
 		// each command on every start used up Discord's daily limit on
 		// command creation after a few restarts, and the rate-limited
 		// calls then blocked for hours.
-		if _, err := s.ApplicationCommandBulkOverwrite(s.State.User.ID, guild.ID, slashCommands); err != nil {
-			slog.Warn("failed to register slash commands", "guild", guild.ID, "error", err)
+		//
+		// A dropped connection at start-up would otherwise leave the
+		// guild on the old set until the next restart: try again a few
+		// times, waiting longer each time.
+		var err error
+		for try := 0; try < slashRetries; try++ {
+			if try > 0 {
+				time.Sleep(time.Duration(try) * slashRetryDelay)
+			}
+			if _, err = s.ApplicationCommandBulkOverwrite(s.State.User.ID, guild.ID, slashCommands); err == nil {
+				break
+			}
+			slog.Warn("failed to register slash commands", "guild", guild.ID, "try", try+1, "error", err)
+		}
+		if err != nil {
 			continue
 		}
 		slog.Info("slash commands registered", "guild", guild.ID, "count", len(slashCommands))
