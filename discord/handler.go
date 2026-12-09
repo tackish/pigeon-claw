@@ -65,6 +65,7 @@ type Handler struct {
 	// Shutdown bookkeeping — see restart.go.
 	stopping atomic.Bool
 	running  sync.Map // map[channelID]*discordgo.MessageCreate being worked on
+	requests sync.Map // map[channelID]*requestInfo of the running request
 	inflight sync.WaitGroup
 	lateMu   sync.Mutex
 	late     []interrupted // messages that arrived while stopping
@@ -264,6 +265,9 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	}
 
 	startTime := time.Now()
+	info := &requestInfo{started: startTime}
+	h.requests.Store(m.ChannelID, info)
+	defer h.requests.Delete(m.ChannelID)
 	var statusMsgID string
 	var lastStatus string
 	var cliPID string // display string, e.g. "🚀 CLI started (PID 2762)"
@@ -361,6 +365,7 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 			statusMu.Unlock()
 			if sent {
 				h.sendLongMessage(s, m.ChannelID, text)
+				info.setPosted(text)
 				// The pictures the text names go with it, not at the
 				// end of the run — which can be much later, when
 				// steered messages keep it going.
@@ -535,6 +540,7 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	statusMu.Unlock()
 	if result.Text != "" && !streamed {
 		h.sendLongMessage(s, m.ChannelID, result.Text)
+		info.setPosted(result.Text)
 	}
 	var files []string
 	statusMu.Lock()

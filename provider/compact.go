@@ -171,16 +171,22 @@ func tailLines(path string, n int64) []string {
 		start = 0
 	}
 	f.Seek(start, io.SeekStart)
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 64<<20)
+	// No line length limit: a line with a picture in it runs to megabytes,
+	// and a reader that stops at one never sees the lines after it.
+	r := bufio.NewReaderSize(f, 1<<20)
 	var lines []string
 	first := start > 0
-	for sc.Scan() {
-		if first { // likely a partial line
-			first = false
-			continue
+	for {
+		raw, err := r.ReadBytes('\n')
+		if len(raw) > 0 {
+			if first { // likely a partial line
+				first = false
+			} else if line := strings.TrimRight(string(raw), "\r\n"); line != "" {
+				lines = append(lines, line)
+			}
 		}
-		lines = append(lines, sc.Text())
+		if err != nil {
+			return lines
+		}
 	}
-	return lines
 }

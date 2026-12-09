@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bwmarrin/discordgo"
 )
@@ -83,5 +84,53 @@ func TestResumeNoteIsNotNested(t *testing.T) {
 	once := resumeNote("run the experiments")
 	if resumeNote(once) != once {
 		t.Fatal("a request interrupted twice must not be wrapped twice")
+	}
+}
+
+// A shutdown records when the cut-off run began and what it last posted,
+// so the next start can tell whether the agent had already finished.
+func TestShutdownRecordsRunStartAndPostedAnswer(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	h := &Handler{}
+	h.running.Store("ch", userMsg("ch", "m1", "long job"))
+	started := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	info := &requestInfo{started: started}
+	info.setPosted("Built it.\n\nPreview is up.")
+	h.requests.Store("ch", info)
+
+	os.MkdirAll(filepath.Dir(interruptedPath()), 0755)
+	h.Shutdown()
+
+	data, _ := os.ReadFile(interruptedPath())
+	var saved []interrupted
+	json.Unmarshal(data, &saved)
+	if len(saved) != 1 || !saved[0].Started.Equal(started) || saved[0].Posted != answerKey("Built it. Preview is up.") {
+		t.Fatalf("saved = %+v", saved)
+	}
+}
+
+func TestAnswerKeyIgnoresLayout(t *testing.T) {
+	if answerKey("a b\n\nc") != answerKey(" ab c ") {
+		t.Fatal("the same answer laid out differently must match")
+	}
+	if answerKey("a") == answerKey("b") {
+		t.Fatal("different answers must not match")
+	}
+	if answerKey(" \n") != "" {
+		t.Fatal("a blank answer has no key")
+	}
+}
+
+// Saved by a version that did not record the run's start: resume as before.
+func TestFinishedAnswerNeedsTheRunStart(t *testing.T) {
+	h := &Handler{}
+	if _, _, ok := h.finishedAnswer(interrupted{ChannelID: "ch", Running: true}); ok {
+		t.Fatal("must not claim a finished answer without the run's start")
+	}
+}
+
+func TestResumeNoteSaysNotToStartNewWork(t *testing.T) {
+	if !strings.Contains(resumeNote("x"), "이미 끝나 있었다면") {
+		t.Fatal("the note must tell the agent not to look for more work")
 	}
 }
