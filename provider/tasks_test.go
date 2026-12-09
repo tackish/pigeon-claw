@@ -127,3 +127,24 @@ func TestClaudeMessagesArePostedAsWritten(t *testing.T) {
 		t.Fatalf("content: %q", resp.Content)
 	}
 }
+
+// A command that ran past its time limit goes to the background; the agent
+// stops it itself (TaskStop) and answers. Claude may never report it as
+// ended — the run must not wait for it.
+func TestStoppedBackgroundCommandDoesNotHoldTheRun(t *testing.T) {
+	c := NewClaudeCLI("test-model", "")
+	stdin := &fakeStdin{}
+	ss := &steerSession{stdin: stdin}
+	cmd := streamJSONCmd(
+		`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","task_type":"local_bash","description":"find / -name ref"}]}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"TaskStop","input":{"task_id":"b1"}}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"done"}]}}`,
+		`{"type":"result","subtype":"success","result":"done"}`,
+	)
+	if _, err := c.executeCmd(context.Background(), cmd, func(string) {}, ss); err != nil {
+		t.Fatalf("executeCmd: %v", err)
+	}
+	if !stdin.closed {
+		t.Fatal("the run kept waiting for a background command the agent had stopped")
+	}
+}

@@ -87,6 +87,23 @@ func (t *taskTracker) emit() {
 	t.onStatus(TasksStatusPrefix + string(b))
 }
 
+// stop forgets a task the agent stopped itself (TaskStop). Claude does not
+// always report a stopped background command as ended, and a run waiting
+// to hear back from it would then wait for ever.
+func (t *taskTracker) stop(id string) {
+	if id == "" {
+		return
+	}
+	_, known := t.tasks[id]
+	_, bg := t.background[id]
+	if !known && !bg {
+		return
+	}
+	t.remove(id)
+	delete(t.background, id)
+	t.emit()
+}
+
 // pendingBackground is how many background jobs are still running.
 func (t *taskTracker) pendingBackground() int { return len(t.background) }
 

@@ -410,6 +410,14 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 			for _, block := range event.Message.Content {
 				if block.Type == "tool_use" && block.Name != "" {
 					countTool(block.Name)
+					if block.Name == "TaskStop" || block.Name == "KillShell" || block.Name == "KillBash" {
+						var in struct {
+							TaskID  string `json:"task_id"`
+							ShellID string `json:"shell_id"`
+						}
+						json.Unmarshal(block.Input, &in)
+						tasks.stop(firstOf(in.TaskID, in.ShellID))
+					}
 					if block.Name == "TodoWrite" && event.ParentToolUseID == "" {
 						emitTodos(onStatus, claudeTodos(block.Input))
 					}
