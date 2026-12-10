@@ -22,6 +22,12 @@ const (
 // ($PIGEON_OUTBOX) and images its reply named — and clears what came from
 // the outbox. Returns how many were posted.
 func (h *Handler) sendFiles(s *discordgo.Session, channelID string, paths []string) int {
+	return h.postFiles(s, channelID, paths, "", false)
+}
+
+// postFiles posts files with caption on the first message. quiet leaves
+// out the note about files too big to upload.
+func (h *Handler) postFiles(s *discordgo.Session, channelID string, paths []string, caption string, quiet bool) int {
 	if len(paths) == 0 {
 		return 0
 	}
@@ -61,13 +67,17 @@ func (h *Handler) sendFiles(s *discordgo.Session, channelID string, paths []stri
 	posted := 0
 	for i := 0; i < len(files); i += maxFilesPerMessage {
 		end := min(i+maxFilesPerMessage, len(files))
-		if _, err := s.ChannelMessageSendComplex(channelID, &discordgo.MessageSend{Files: files[i:end]}); err != nil {
+		msg := &discordgo.MessageSend{Files: files[i:end]}
+		if i == 0 {
+			msg.Content = caption
+		}
+		if _, err := s.ChannelMessageSendComplex(channelID, msg); err != nil {
 			slog.Warn("failed to post files", "channel", channelID, "error", err)
 			continue
 		}
 		posted += end - i
 	}
-	if len(skipped) > 0 {
+	if len(skipped) > 0 && !quiet {
 		s.ChannelMessageSend(channelID, "-# ⚠️ 10MB를 넘어 올리지 못한 파일: "+strings.Join(skipped, ", "))
 	}
 	return posted

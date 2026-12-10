@@ -308,6 +308,8 @@ type codexItem struct {
 	Changes          []struct {
 		Path string `json:"path"`
 	} `json:"changes"`
+	Path      string `json:"path"`      // imageView: the picture looked at
+	SavedPath string `json:"savedPath"` // imageGeneration: the picture made
 }
 
 // step says what a started item does, for the progress view.
@@ -414,6 +416,10 @@ func (r *codexRun) handle(ctx context.Context, n codexNote) (bool, error) {
 // itemDoneLocked records a finished item of the agent's own thread.
 func (r *codexRun) itemDoneLocked(ctx context.Context, it codexItem) {
 	switch it.Type {
+	case "imageView":
+		emitImage(r.onStatus, it.Path)
+	case "imageGeneration":
+		emitImage(r.onStatus, it.SavedPath)
 	case "agentMessage":
 		if strings.TrimSpace(it.Text) != "" {
 			r.said = append(r.said, it.Text)

@@ -506,6 +506,13 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 					} else {
 						onStatus("TOOL_START:" + sub + "🔧 " + block.Name)
 					}
+					// A picture the agent itself opens goes to the chat too.
+					// Sub-agents open pictures by the hundred; theirs stay out.
+					if block.Name == "Read" && event.ParentToolUseID == "" {
+						if path, ok := input["file_path"].(string); ok {
+							emitImage(onStatus, path)
+						}
+					}
 					reported = true
 				} else if block.Type == "text" && block.Text != "" && onStatus != nil {
 					if ss != nil && event.ParentToolUseID == "" && strings.TrimSpace(block.Text) != "" {

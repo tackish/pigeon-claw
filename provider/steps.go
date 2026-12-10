@@ -243,3 +243,35 @@ func firstOf(vals ...string) string {
 	}
 	return ""
 }
+
+// ImageStatusPrefix marks a status naming a picture the agent opened or
+// made. The chat shows it right away, the way the agent's own app shows a
+// picture it looks at, instead of only when its answer names the file.
+const ImageStatusPrefix = "IMAGE:"
+
+// DecodeImage reads an ImageStatusPrefix status. ok is false for any other.
+func DecodeImage(status string) (path string, ok bool) {
+	if !strings.HasPrefix(status, ImageStatusPrefix) {
+		return "", false
+	}
+	return strings.TrimPrefix(status, ImageStatusPrefix), true
+}
+
+// emitImage reports a picture the agent opened, if path is one.
+func emitImage(onStatus StatusCallback, path string) {
+	if onStatus != nil && isImagePath(path) {
+		onStatus(ImageStatusPrefix + path)
+	}
+}
+
+// isImagePath reports whether path names a picture the chat can show.
+func isImagePath(path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp":
+		return true
+	}
+	return false
+}

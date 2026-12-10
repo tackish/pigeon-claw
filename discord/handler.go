@@ -275,9 +275,11 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	var toolRunning bool        // true while a Bash/Read/Edit tool is executing
 	var streamedResults bool    // true once turn results were sent via TURN_RESULT
 	posted := map[string]bool{} // files already posted with a turn's text
-	var tasks []provider.Task   // sub-agents and background jobs running now
-	var todos []provider.Todo   // the agent's checklist
-	var steps stepLog           // what the agent did, step by step
+	images := newImageBatch()   // pictures the agent opened, to show as it goes
+	shownImages := 0
+	var tasks []provider.Task // sub-agents and background jobs running now
+	var todos []provider.Todo // the agent's checklist
+	var steps stepLog         // what the agent did, step by step
 	var statusMu sync.Mutex
 
 	// renderStatus draws the progress message: time, the latest steps,
@@ -348,7 +350,34 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	// pictures, or records progress for the next edit of the status
 	// message (dirty). Runs on the status goroutine below, in order.
 	dirty := false
+	var updates *statusQueue // set below, before any status arrives
+	flushImages := func() {
+		paths := images.take()
+		if len(paths) == 0 {
+			return
+		}
+		n := h.postFiles(s, m.ChannelID, paths, imageCaption(paths), true)
+		statusMu.Lock()
+		shownImages += n
+		statusMu.Unlock()
+	}
 	applyStatus := func(status string) {
+		if status == imageFlushStatus {
+			flushImages()
+			return
+		}
+		if path, ok := provider.DecodeImage(status); ok {
+			statusMu.Lock()
+			lastActivity = time.Now()
+			statusMu.Unlock()
+			switch full, schedule := images.add(path); {
+			case full:
+				flushImages()
+			case schedule:
+				time.AfterFunc(imageBatchWait, func() { updates.push(imageFlushStatus) })
+			}
+			return
+		}
 		// A turn finished while the run continues (steered messages
 		// pending) — deliver its text to the channel right away.
 		if strings.HasPrefix(status, "TURN_RESULT:") {
@@ -364,6 +393,8 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 			}
 			statusMu.Unlock()
 			if sent {
+				// Pictures opened before the text was written come first.
+				flushImages()
 				h.sendLongMessage(s, m.ChannelID, text)
 				info.setPosted(text)
 				// The pictures the text names go with it, not at the
@@ -372,7 +403,7 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 				var files []string
 				statusMu.Lock()
 				for _, f := range h.router.FilesFor(m.ChannelID, text, startTime) {
-					if !posted[f] {
+					if !posted[f] && !images.wasShown(f) {
 						posted[f] = true
 						files = append(files, f)
 					}
@@ -427,7 +458,7 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	// rate-limited Discord stopped the bot from reading the agent at all
 	// — it then missed that the run was over. Updates that pile up meanwhile
 	// go out together, with one edit of the status message.
-	updates := newStatusQueue()
+	updates = newStatusQueue()
 	updatesDone := make(chan struct{})
 	go func() {
 		defer close(updatesDone)
@@ -461,6 +492,7 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	case <-time.After(2 * time.Minute):
 		slog.Warn("discord still posting the agent's updates; finishing the request anyway", "channel", m.ChannelID)
 	}
+	flushImages() // pictures opened at the very end
 
 	// Stop elapsed time updater and clean up status messages
 	close(statusDone)
@@ -545,11 +577,11 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	var files []string
 	statusMu.Lock()
 	for _, f := range result.Files {
-		if !posted[f] {
+		if !posted[f] && !images.wasShown(f) {
 			files = append(files, f)
 		}
 	}
-	sentFiles := len(posted)
+	sentFiles := len(posted) + shownImages
 	statusMu.Unlock()
 	sentFiles += h.sendFiles(s, m.ChannelID, files)
 
