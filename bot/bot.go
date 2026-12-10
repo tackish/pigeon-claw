@@ -49,6 +49,13 @@ func New(cfg *config.Config) (*Bot, error) {
 	dg.AddHandler(handler.OnMessageCreate)
 	dg.AddHandler(handler.OnReactionAdd)
 	dg.AddHandler(handler.OnInteraction)
+	// The version stays in the bot's status; a reconnect clears it, so it
+	// is set on every Ready.
+	dg.AddHandler(func(s *discordgo.Session, _ *discordgo.Ready) {
+		if err := s.UpdateCustomStatus(discord.StatusText()); err != nil {
+			slog.Warn("could not set the bot status", "error", err)
+		}
+	})
 
 	return &Bot{
 		cfg:     cfg,
@@ -71,11 +78,10 @@ func (b *Bot) Run() error {
 	slog.Info("bot is running", "user", b.session.State.User.Username,
 		"host", host, "pid", os.Getpid())
 
-	// Send restart completion message if restarted via !update
-	if ch := os.Getenv("PIGEON_RESTART_CHANNEL"); ch != "" {
-		b.session.ChannelMessageSend(ch, "-# ✅ 재시작 완료")
-		os.Unsetenv("PIGEON_RESTART_CHANNEL")
-	}
+	// Say which version came up, in the bot's channels and in the one an
+	// !update came from — otherwise nothing tells whether an update took.
+	b.handler.AnnounceStart(b.session, os.Getenv("PIGEON_RESTART_CHANNEL"))
+	os.Unsetenv("PIGEON_RESTART_CHANNEL")
 	// Pick up what the last shutdown interrupted — before registering
 	// slash commands, which is one rate-limited API call per command and
 	// guild and can take minutes.
