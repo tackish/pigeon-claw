@@ -44,12 +44,8 @@ func (h *Handler) sendStatus(s *discordgo.Session, channelID string) {
 		if !ok {
 			continue
 		}
-		behind := ""
-		if missed := sess.LastSeq() - n.Synced; missed > 0 {
-			behind = fmt.Sprintf(" (넘겨받을 대화 %d개)", missed)
-		}
-		fmt.Fprintf(&sb, "- %s 세션: `%s` · 📁 `%s`%s\n", agentLabel(p.Name()), n.ID,
-			shortPath(h.router.SessionDir(channelID, p.Name())), behind)
+		fmt.Fprintf(&sb, "- %s 세션: `%s` · 📁 `%s`\n", agentLabel(p.Name()), n.ID,
+			shortPath(h.router.SessionDir(channelID, p.Name())))
 	}
 
 	// A queued message is answered with nothing but a 📥 reaction, so this
@@ -65,7 +61,11 @@ func (h *Handler) sendStatus(s *discordgo.Session, channelID string) {
 		fmt.Fprintf(&sb, "- 대기 중: %d개\n", waiting)
 	}
 
-	sb.WriteString("\n**Providers** (우선순위 순, 실패 시 다음으로)\n")
+	if h.router.Picked(channelID) {
+		sb.WriteString("\n**Providers** (이 채널은 고른 에이전트만 씁니다 — 자동 전환 없음)\n")
+	} else {
+		sb.WriteString("\n**Providers** (우선순위 순, 실패 시 다음으로)\n")
+	}
 	active := sess.GetActiveProvider()
 	n := 0
 	var switchOnly []string

@@ -330,19 +330,29 @@ func (p *codexStream) response() *Response {
 // models (internal reviewers, legacy entries) are left out, as Codex's
 // own picker does.
 func (c *CodexCLI) ListModels(ctx context.Context) ([]ModelInfo, error) {
-	// A new login (a plan upgrade) or Codex refreshing its own list
-	// changes which models there are: list again then, not an hour later.
-	dir := codexDir()
-	stamp := fileStamp(filepath.Join(dir, "auth.json"), filepath.Join(dir, "models_cache.json"))
-	return c.models.get(stamp, func() ([]ModelInfo, error) {
-		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		defer cancel()
-		out, err := exec.CommandContext(ctx, FindCodexBin(), "debug", "models").Output()
-		if err != nil {
-			return nil, fmt.Errorf("codex debug models: %w", err)
-		}
-		return parseCodexModels(out)
-	})
+	return c.models.get(codexModelStamp(), func() ([]ModelInfo, error) { return c.fetchModels(ctx) })
+}
+
+// RefreshModels asks Codex for its models again.
+func (c *CodexCLI) RefreshModels(ctx context.Context) error {
+	return c.models.refresh(codexModelStamp(), func() ([]ModelInfo, error) { return c.fetchModels(ctx) })
+}
+
+// codexModelStamp changes with a new login (a plan upgrade), which changes
+// the models there are. Codex's own models_cache.json is left out: listing
+// rewrites it, so every listing would look out of date at once.
+func codexModelStamp() string {
+	return fileStamp(filepath.Join(codexDir(), "auth.json"))
+}
+
+func (c *CodexCLI) fetchModels(ctx context.Context) ([]ModelInfo, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, FindCodexBin(), "debug", "models").Output()
+	if err != nil {
+		return nil, fmt.Errorf("codex debug models: %w", err)
+	}
+	return parseCodexModels(out)
 }
 
 func parseCodexModels(out []byte) ([]ModelInfo, error) {
@@ -366,36 +376,50 @@ func parseCodexModels(out []byte) ([]ModelInfo, error) {
 	return models, nil
 }
 
-// modelCache keeps a lister's result for a while: listing shells out to
-// the CLI, and the picker may be opened often.
+// modelCache remembers a lister's result: listing shells out to the CLI,
+// and menus should open at once. The menus ask for a refresh whenever they
+// are opened, so what is remembered does not expire by itself.
 //
 // stamp names the state the list depends on (see fileStamp); a different
 // stamp lists again at once.
 type modelCache struct {
-	mu      sync.Mutex
-	models  []ModelInfo
-	fetched time.Time
-	stamp   string
+	mu     sync.Mutex
+	models []ModelInfo
+	stamp  string
 }
-
-const modelCacheTTL = time.Hour
 
 func (m *modelCache) get(stamp string, fetch func() ([]ModelInfo, error)) ([]ModelInfo, error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.models != nil && stamp == m.stamp && time.Since(m.fetched) < modelCacheTTL {
-		return m.models, nil
+	known, same := m.models, stamp == m.stamp
+	m.mu.Unlock()
+	if known != nil && same {
+		return known, nil
 	}
-	m.stamp = stamp
-	models, err := fetch()
-	if err != nil {
-		if m.models != nil {
-			return m.models, nil // stale beats nothing
+	if err := m.refresh(stamp, fetch); err != nil {
+		if known != nil {
+			return known, nil // stale beats nothing
 		}
 		return nil, err
 	}
-	m.models, m.fetched = models, time.Now()
-	return models, nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.models, nil
+}
+
+// refresh lists again. What is known stays when that fails or comes back
+// empty.
+func (m *modelCache) refresh(stamp string, fetch func() ([]ModelInfo, error)) error {
+	models, err := fetch()
+	if err != nil {
+		return err
+	}
+	if len(models) == 0 {
+		return errors.New("no models listed")
+	}
+	m.mu.Lock()
+	m.models, m.stamp = models, stamp
+	m.mu.Unlock()
+	return nil
 }
 
 // fileStamp sums up when the files last changed, for modelCache.

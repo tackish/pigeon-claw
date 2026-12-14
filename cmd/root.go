@@ -73,7 +73,7 @@ Info:
 Providers:
   claude-cli    Claude CLI via Max subscription (no API key, recommended)
   codex-cli     Codex CLI (codex exec, logged-in codex)
-  gemini-cli    Gemini CLI (gemini -p, authenticated gemini)
+  antigravity-cli  Antigravity CLI (agy, signed in; Gemini models)
   claude        Anthropic API (ANTHROPIC_API_KEY)
   openai        OpenAI API (OPENAI_API_KEY)
   gemini        Google Gemini API (GEMINI_API_KEY)
@@ -93,18 +93,15 @@ Environment (.env file or env vars):
   AGENTS                 Agent CLIs offered for switching: auto, none, or a list (default: auto)
   CLAUDE_CLI_MODEL       Default claude-cli model
   CODEX_CLI_MODEL        Default codex-cli model (default: Codex config)
-  GEMINI_CLI_MODEL       Default gemini-cli model (default: Gemini config)
+  ANTIGRAVITY_CLI_MODEL  Default antigravity-cli model (default: the one picked in agy)
   LOG_LEVEL              debug, info, warn, error (default: info)
 
 Discord Commands (full list: !help):
-  !model                 Pick this channel's agent and model
-  !claude !codex !gemini Switch this channel's agent (no context carried)
+  !model                 Pick this channel's agent, model and session
   !handoff [model]       Hand over to that model with a note from the current agent
-  !session [agent]       Continue one of this machine's sessions
   !channels              List the channels the bot answers in
   !channel add <id>      Answer in another channel too (no restart)
   !status                Agent, sessions, usage, queue
-  !new [agent]           New session in ~/pigeon-claw-sessions/<agent>
   !reset / !cancel       Start over / cancel the running request (!cancel all: Codex sub-agents too)
   !compact               Compact the agent session into a summary to save tokens
 

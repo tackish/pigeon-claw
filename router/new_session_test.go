@@ -1,14 +1,16 @@
 package router
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// !new: the channel starts over on a new session in the agent's folder
-// under ~/pigeon-claw-sessions, and another agent there gets its own.
+// The channel's agent starts over on a new session in its own folder under
+// ~/pigeon-claw-sessions, and another agent there gets its own.
 func TestNewSessionStartsInTheAgentsFolder(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -18,13 +20,12 @@ func TestNewSessionStartsInTheAgentsFolder(t *testing.T) {
 	handle(r, "ch", "old conversation")
 	old, _ := store.GetOrCreate("ch").NativeSession("claude-cli")
 
-	agent, dir, err := r.NewSession("ch", "")
-	if err != nil {
-		t.Fatal(err)
-	}
 	want := filepath.Join(home, "pigeon-claw-sessions", "claude")
-	if agent != "claude-cli" || dir != want {
-		t.Fatalf("got %s in %s", agent, dir)
+	if got := r.AgentFolder("claude-cli"); got != want {
+		t.Fatalf("agent folder = %s", got)
+	}
+	if err := r.NewSession("ch", "claude-cli", want); err != nil {
+		t.Fatal(err)
 	}
 	if st, err := os.Stat(want); err != nil || !st.IsDir() {
 		t.Fatalf("folder not made: %v", err)
@@ -51,7 +52,42 @@ func TestNewSessionStartsInTheAgentsFolder(t *testing.T) {
 		t.Fatalf("codex ran in %q", got)
 	}
 
-	if _, _, err := r.NewSession("ch", "nope-cli"); err == nil {
+	if err := r.NewSession("ch", "nope-cli", want); err == nil {
 		t.Fatal("an unknown agent was accepted")
+	}
+}
+
+// Starting one agent over leaves the other agent's session alone, and what
+// was said before does not come back: not when the new session is lost, nor
+// in a handoff that has to fall back to the log.
+func TestNewSessionIsOnlyForThatAgent(t *testing.T) {
+	claude, codex := newFakeAgent("claude-cli"), newFakeAgent("codex-cli")
+	r, store := newTestRouter(t, claude, codex)
+	sess := store.GetOrCreate("ch")
+	handle(r, "ch", "claude topic")
+	kept, _ := sess.NativeSession("claude-cli")
+	switchTo(sess, "codex-cli")
+	handle(r, "ch", "old topic")
+
+	if err := r.NewSession("ch", "codex-cli", t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := sess.NativeSession("claude-cli"); n.ID != kept.ID {
+		t.Fatalf("claude's session changed from %q to %q", kept.ID, n.ID)
+	}
+	handle(r, "ch", "new topic")
+	for range 2 { // the replacement of a lost session can be lost too
+		n, _ := sess.NativeSession("codex-cli")
+		delete(codex.known, n.ID)
+		handle(r, "ch", "go on")
+		if got := codex.last().Message; strings.Contains(got, "old topic") || !strings.Contains(got, "new topic") {
+			t.Fatalf("rebuilt from the wrong turns:\n%s", got)
+		}
+	}
+
+	codex.failNext = errors.New("out of usage")
+	res, err := r.WriteHandoff(context.Background(), "ch", "claude-cli", nil)
+	if err != nil || !res.FellBack || strings.Contains(res.Note, "old topic") || !strings.Contains(res.Note, "new topic") {
+		t.Fatalf("handoff = %+v, %v", res, err)
 	}
 }

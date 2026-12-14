@@ -92,7 +92,7 @@ func TestFooterSeparatesModelFromFolderAndSession(t *testing.T) {
 
 func TestAlternativePrefersKnownUsage(t *testing.T) {
 	store := session.NewStore(50, t.TempDir())
-	r := router.New([]provider.Provider{stubAgent{"claude-cli"}, stubAgent{"codex-cli"}, stubAgent{"gemini-cli"}},
+	r := router.New([]provider.Provider{stubAgent{"claude-cli"}, stubAgent{"codex-cli"}, stubAgent{"antigravity-cli"}},
 		[]string{"claude-cli"}, store, prompt.NewBuilder("", ""), executor.New(time.Second, 1000), 5, 0)
 	h := NewHandler(r, nil, nil, "")
 	h.usage.record("claude-cli", []provider.RateLimit{{Window: "7d", UsedPercent: 84}}, true)
@@ -103,10 +103,10 @@ func TestAlternativePrefersKnownUsage(t *testing.T) {
 	}
 	h.usage.record("codex-cli", []provider.RateLimit{{Window: "30d", UsedPercent: 25}}, true)
 	if alt := h.alternativeAgent("claude-cli"); alt != "codex-cli" {
-		t.Fatalf("Codex at 25%% should beat Gemini with no usage reported, got %q", alt)
+		t.Fatalf("Codex at 25%% should beat Antigravity with no usage reported, got %q", alt)
 	}
 	h.usage.record("codex-cli", []provider.RateLimit{{Window: "30d", UsedPercent: 95}}, true)
-	if alt := h.alternativeAgent("claude-cli"); alt != "gemini-cli" {
+	if alt := h.alternativeAgent("claude-cli"); alt != "antigravity-cli" {
 		t.Fatalf("Codex is nearly out too; fall back to the unknown one, got %q", alt)
 	}
 }

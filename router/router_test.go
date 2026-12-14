@@ -259,23 +259,99 @@ func TestChannelsHaveTheirOwnAgentAndModel(t *testing.T) {
 	}
 }
 
-// A switch-only agent that fails falls back to the priority chain, and the
-// answer from there is handed back when the channel returns to it.
-func TestFailoverFromAPickedAgent(t *testing.T) {
+// Once the user picks an agent, only that one answers. It failing — out of
+// usage, say — is reported with the reason; no other agent steps in, even
+// one in PROVIDER_PRIORITY, and nothing is added to the next message.
+func TestAPickedAgentIsTheOnlyOneTried(t *testing.T) {
 	claude := newFakeAgent("claude-cli")
 	codex := newFakeAgent("codex-cli")
 	r, store := newTestRouter(t, claude, codex)
-	store.GetOrCreate("ch").SetAgentModel("codex-cli", "", false)
+	r.failover = []string{"claude-cli", "codex-cli"}
 
-	codex.failNext = errors.New("boom")
+	handle(r, "ch", "on claude")
+	switchTo(store.GetOrCreate("ch"), "codex-cli")
+	handle(r, "ch", "on codex")
+	before := claude.calls()
+
+	codex.failNext = errors.New("You've hit your usage limit")
 	res := handle(r, "ch", "do it")
-	if res.Provider != "claude-cli" || !res.IsFallback {
-		t.Fatalf("expected claude-cli fallback, got %s (fallback=%v)", res.Provider, res.IsFallback)
+	if !res.Error || claude.calls() != before {
+		t.Fatalf("codex failed and the request should stop there, got %+v (claude calls %d)", res, claude.calls()-before)
+	}
+	if len(res.Failures) != 1 || res.Failures[0].Agent != "codex-cli" ||
+		!strings.Contains(res.Failures[0].Err.Error(), "usage limit") {
+		t.Fatalf("the reason should be reported, got %+v", res.Failures)
 	}
 
 	handle(r, "ch", "next")
-	if !strings.Contains(codex.last().Message, "claude-cli answer") {
-		t.Fatalf("codex should be handed the fallback's answer:\n%s", codex.last().Message)
+	if got := codex.last().Message; got != "next" {
+		t.Fatalf("codex should get the message as typed, got:\n%s", got)
+	}
+}
+
+// An answer the old agent finishes after the switch stays with it.
+func TestALateAnswerIsNotHandedToTheNewAgent(t *testing.T) {
+	claude := newFakeAgent("claude-cli")
+	codex := newFakeAgent("codex-cli")
+	r, store := newTestRouter(t, claude, codex)
+	sess := store.GetOrCreate("ch")
+	switchTo(sess, "codex-cli")
+	sess.Record(provider.RoleAssistant, "claude-cli", "", "claude's late answer")
+
+	handle(r, "ch", "hello codex")
+	if got := codex.last().Message; got != "hello codex" {
+		t.Fatalf("codex got another agent's answer:\n%s", got)
+	}
+}
+
+// steerableAgent takes messages into a live run.
+type steerableAgent struct {
+	*fakeAgent
+	steered []string
+}
+
+func (a *steerableAgent) Steer(_, message string) bool {
+	a.steered = append(a.steered, message)
+	return true
+}
+
+// The old agent may still be working when the user switches. What they type
+// next is for the new agent, not for that run.
+func TestMessagesAfterASwitchDoNotReachTheOldRun(t *testing.T) {
+	claude := &steerableAgent{fakeAgent: newFakeAgent("claude-cli")}
+	codex := &steerableAgent{fakeAgent: newFakeAgent("codex-cli")}
+	store := session.NewStore(50, t.TempDir())
+	r := New([]provider.Provider{claude, codex}, []string{"claude-cli"}, store,
+		prompt.NewBuilder("", ""), executor.New(time.Second, 1000), 5, 0)
+	handle(r, "ch", "long job")
+	if !r.Steer("ch", "also this") || len(claude.steered) != 1 {
+		t.Fatal("the running agent should take a follow-up")
+	}
+
+	switchTo(store.GetOrCreate("ch"), "codex-cli")
+	if r.Steer("ch", "for codex") || len(claude.steered) != 1 {
+		t.Fatalf("a message after the switch went into the old run: %v", claude.steered)
+	}
+}
+
+// A lost session is rebuilt from the agent's own turns only.
+func TestRebuildLeavesOutOtherAgentsTurns(t *testing.T) {
+	claude := newFakeAgent("claude-cli")
+	codex := newFakeAgent("codex-cli")
+	r, store := newTestRouter(t, claude, codex)
+	sess := store.GetOrCreate("ch")
+
+	handle(r, "ch", "claude question")
+	switchTo(sess, "codex-cli")
+	handle(r, "ch", "codex question")
+	switchTo(sess, "claude-cli")
+	n, _ := sess.NativeSession("claude-cli")
+	delete(claude.known, n.ID)
+
+	handle(r, "ch", "go on")
+	got := claude.last().Message
+	if !strings.Contains(got, "claude question") || strings.Contains(got, "codex") || !strings.HasSuffix(got, "go on") {
+		t.Fatalf("want claude's own turns and nothing of codex's, got:\n%s", got)
 	}
 }
 

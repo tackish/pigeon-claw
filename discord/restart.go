@@ -143,8 +143,8 @@ func savedRequest(m *discordgo.MessageCreate, running bool) interrupted {
 	if m.Author != nil {
 		r.AuthorID = m.Author.ID
 	}
-	// A handoff, compaction or new session is rerun as it was, not resumed.
-	if strings.HasPrefix(m.Content, internalHandoff) || m.Content == internalCompact || strings.HasPrefix(m.Content, internalNew) {
+	// A handoff, compaction or session pick is rerun as it was, not resumed.
+	if strings.HasPrefix(m.Content, internalHandoff) || m.Content == internalCompact || strings.HasPrefix(m.Content, internalSession) {
 		r.Running = false
 	}
 	return r

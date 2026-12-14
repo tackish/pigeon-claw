@@ -109,45 +109,65 @@ func claudeStep(name string, input map[string]any) (Step, bool) {
 	return Step{Icon: "🔧", Target: name}, true
 }
 
-// geminiStep describes a Gemini CLI tool call.
-func geminiStep(name string, params map[string]any) Step {
+// antigravityStep describes an Antigravity CLI tool call. Parameter names
+// are agy's own ("Path", "CommandLine"); the ones not seen in practice are
+// matched without regard to case or underscores.
+func antigravityStep(name string, params map[string]any) Step {
+	fold := func(k string) string { return strings.ToLower(strings.ReplaceAll(k, "_", "")) }
 	str := func(keys ...string) string {
 		for _, k := range keys {
-			if v, ok := params[k].(string); ok && strings.TrimSpace(v) != "" {
-				return strings.TrimSpace(v)
+			for have, v := range params {
+				if text, ok := v.(string); ok && fold(have) == fold(k) && strings.TrimSpace(text) != "" {
+					return strings.TrimSpace(text)
+				}
 			}
 		}
 		return ""
 	}
 	file := ""
-	if p := str("file_path", "absolute_path", "path"); p != "" {
+	if p := str("Path", "AbsolutePath", "TargetFile", "FilePath", "DirectoryPath", "SearchPath"); p != "" {
 		file = filepath.Base(p)
 	}
-	switch name {
-	case "run_shell_command":
-		if d := str("description"); d != "" {
-			return Step{Icon: "🔧", Target: d}
+	quoted := func(s string) string {
+		if s == "" {
+			return ""
 		}
-		return Step{Icon: "🔧", Target: shortCommand(str("command"))}
-	case "read_file", "read_many_files":
-		return Step{Icon: "📄", Target: firstOf(file, "파일"), Verb: "확인"}
-	case "write_file":
-		return Step{Icon: "📝", Target: file, Verb: "작성"}
-	case "replace", "edit":
-		return Step{Icon: "✏️", Target: file, Verb: "수정"}
-	case "search_file_content", "grep":
-		return Step{Icon: "🔍", Target: "'" + str("pattern") + "'", Verb: "검색"}
-	case "glob", "list_directory":
-		return Step{Icon: "🔍", Target: firstOf(str("pattern"), file), Verb: "찾기"}
-	case "google_web_search":
-		return Step{Icon: "🌐", Target: "'" + str("query") + "'", Verb: "검색"}
-	case "web_fetch":
-		return Step{Icon: "🌐", Target: truncateRunes(str("url", "prompt"), 60), Verb: "읽기"}
+		return "'" + s + "'"
 	}
-	if d := str("command", "file_path", "pattern", "query", "url"); d != "" {
+	switch name {
+	case "run_command":
+		return Step{Icon: "🔧", Target: firstOf(shortCommand(str("CommandLine", "Command")), "명령 실행")}
+	case "read_file", "view_file":
+		return Step{Icon: "📄", Target: firstOf(file, "파일"), Verb: "확인"}
+	case "write_file", "write_to_file":
+		return Step{Icon: "📝", Target: firstOf(file, "파일"), Verb: "작성"}
+	case "edit_file", "replace_file_content", "multi_replace_file_content", "sed_file", "notebook_edit":
+		return Step{Icon: "✏️", Target: firstOf(file, "파일"), Verb: "수정"}
+	case "grep_search":
+		return Step{Icon: "🔍", Target: firstOf(quoted(str("Query", "Pattern")), "파일 내용"), Verb: "검색"}
+	case "find_by_name":
+		return Step{Icon: "🔍", Target: firstOf(str("Pattern", "Query"), "파일"), Verb: "찾기"}
+	case "list_dir":
+		return Step{Icon: "📂", Target: firstOf(file, "폴더"), Verb: "목록 보기"}
+	case "search_web":
+		return Step{Icon: "🌐", Target: firstOf(quoted(str("Query")), "웹"), Verb: "검색"}
+	case "read_url_content", "open_browser_url", "read_browser_page":
+		target := str("Url")
+		if u, err := url.Parse(target); err == nil && u.Host != "" {
+			target = u.Host + u.Path
+		}
+		return Step{Icon: "🌐", Target: firstOf(target, "웹 페이지"), Verb: "읽기"}
+	case "generate_image":
+		return Step{Icon: "🎨", Target: "그림", Verb: "생성"}
+	case "invoke_subagent", "browser_subagent":
+		return Step{Icon: "🧵", Target: "서브에이전트: " + firstOf(str("Role", "TaskName", "Name"), name)}
+	case "call_mcp_tool":
+		return Step{Icon: "🔌", Target: firstOf(str("ToolName", "Name"), name)}
+	}
+	if d := str("CommandLine", "Path", "Query", "Pattern", "Url"); d != "" {
 		return Step{Icon: "🔧", Target: name + ": " + truncateRunes(d, 60)}
 	}
-	return Step{Icon: "🔧", Target: name}
+	return Step{Icon: "🔧", Target: firstOf(name, "도구 실행")}
 }
 
 // codexAction is Codex's reading of a shell command (commandActions).

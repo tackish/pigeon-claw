@@ -105,7 +105,7 @@ func runDoctor() {
 	fmt.Println("[Other agents]")
 	for _, a := range []struct{ name, bin, install string }{
 		{"Codex", provider.FindCodexBin(), "npm install -g @openai/codex"},
-		{"Gemini CLI", provider.FindGeminiBin(), "npm install -g @google/gemini-cli"},
+		{"Antigravity CLI", provider.FindAntigravityBin(), "brew install --cask antigravity-cli"},
 	} {
 		path, err := exec.LookPath(a.bin)
 		if err != nil {

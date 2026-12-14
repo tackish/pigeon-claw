@@ -212,6 +212,7 @@ func (h *Handler) updatePresence(s *discordgo.Session) {
 // WatchUsage keeps every agent's usage current: read at start, then every
 // usagePollInterval, so the status shows it without anyone asking.
 func (h *Handler) WatchUsage(s *discordgo.Session, stop <-chan struct{}) {
+	go h.refreshModels() // so the first menu opens at once
 	ticker := time.NewTicker(usagePollInterval)
 	defer ticker.Stop()
 	for {
@@ -470,10 +471,6 @@ func (h *Handler) handleSwitchButton(s *discordgo.Session, i *discordgo.Interact
 		return false
 	}
 	agent := strings.TrimPrefix(id, switchButtonPrefix)
-	if h.needsSessionChoice(i.ChannelID, agent) {
-		h.respondWith(s, i, h.sessionChoice(i.ChannelID, modeSwitch, agent, "-"))
-		return true
-	}
 	text, err := h.switchModel(i.ChannelID, agent, "", false)
 	if err != nil {
 		h.respondToComponent(s, i, err.Error())

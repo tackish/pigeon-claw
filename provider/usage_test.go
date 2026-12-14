@@ -36,6 +36,24 @@ func TestParseClaudeUsage(t *testing.T) {
 	}
 }
 
+// Newer CLIs put more between "used" and "resets" ("day 4 of 7"), and the
+// session line may be missing.
+func TestParseClaudeUsageWithExtraParts(t *testing.T) {
+	seoul, _ := time.LoadLocation("Asia/Seoul")
+	now := time.Date(2030, 12, 14, 18, 0, 0, 0, seoul)
+	text := "Current week (all models): 61% used · day 4 of 7 · resets Dec 18 at 9am (Asia/Seoul)\n" +
+		"Current week (Fable): 0% used · resets Dec 18 at 9am (Asia/Seoul)\n"
+	got := parseClaudeUsage(text, now)
+	if len(got) != 2 {
+		t.Fatalf("got %d windows: %+v", len(got), got)
+	}
+	for _, l := range got {
+		if l.Scope == "" && (l.UsedPercent != 61 || !l.ResetsAt.Equal(time.Date(2030, 12, 18, 9, 0, 0, 0, seoul))) {
+			t.Errorf("week window: %+v", l)
+		}
+	}
+}
+
 func TestResetTextRollsIntoNextYear(t *testing.T) {
 	now := time.Date(2030, 12, 30, 12, 0, 0, 0, time.UTC)
 	if got := parseResetText("Jan 2 at 9am (UTC)", now); got.Year() != 2031 {

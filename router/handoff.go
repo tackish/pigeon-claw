@@ -64,6 +64,24 @@ func withHandoff(entries []session.Entry, message string, fresh bool) string {
 	return sb.String()
 }
 
+// turnsWith keeps the turns of a conversation log that agent took part in:
+// its answers and the messages they answer. Messages nobody has answered
+// are left out, as there is no telling whom they were for.
+func turnsWith(agent string, entries []session.Entry) []session.Entry {
+	var out, asked []session.Entry
+	for _, e := range entries {
+		if e.Role == provider.RoleUser {
+			asked = append(asked, e)
+			continue
+		}
+		if e.Agent == agent {
+			out = append(append(out, asked...), e)
+		}
+		asked = nil
+	}
+	return out
+}
+
 func formatEntry(e session.Entry) string {
 	text := e.Text
 	if len(text) > maxEntryChars {
@@ -183,9 +201,10 @@ func (r *Router) WriteHandoff(ctx context.Context, channelID, target string, onS
 	sess := r.sessions.GetOrCreate(channelID)
 	res := &HandoffResult{From: from, FromModel: sess.ModelFor(from)}
 
+	native, ok := sess.NativeSession(from)
 	fallback := func(reason error) *HandoffResult {
 		res.FellBack, res.Reason = true, reason
-		res.Note = formatLog(sess.Between(0, 0))
+		res.Note = formatLog(sess.Between(native.Start, 0))
 		return res
 	}
 
@@ -197,7 +216,6 @@ func (r *Router) WriteHandoff(ctx context.Context, channelID, target string, onS
 			sa, _ = cand.(provider.SessionAware)
 		}
 	}
-	native, ok := sess.NativeSession(from)
 	if sa == nil || !ok {
 		return fallback(fmt.Errorf("%s 세션이 없습니다", from)), nil
 	}

@@ -45,6 +45,15 @@ type HandleResult struct {
 	// the request stops there rather than quietly going to another agent.
 	BusySession string
 	Error       bool
+	// Failures says, for a failed request, which agents were tried and why
+	// each one did not answer.
+	Failures []Failure
+}
+
+// Failure is one agent that could not answer a request.
+type Failure struct {
+	Agent string
+	Err   error
 }
 
 // DebugInfo holds diagnostic info for the !status command.
@@ -63,8 +72,8 @@ type Router struct {
 	// providers holds every usable provider: the PROVIDER_PRIORITY chain
 	// first, then agents that are only offered for switching.
 	providers []provider.Provider
-	// failover names the providers tried, in order, when the channel's
-	// agent fails. Agents outside it run only when a channel picks them.
+	// failover names the providers tried, in order, for a channel that has
+	// not picked an agent. A channel that has picked one gets only that one.
 	failover []string
 
 	sessions      *session.Store
@@ -120,7 +129,11 @@ func (r *Router) HandleWithAttachments(ctx context.Context, channelID, content s
 
 	r.trackRequest(channelID, content)
 
+	var failures []Failure
 	for i, p := range r.orderFor(sess) {
+		if i > 0 && r.picked(sess) {
+			break // the user picked an agent while this was running
+		}
 		if i > 0 && r.needsSessionChoice(sess, p) {
 			slog.Info("failover waits for a session choice", "channel", channelID, "agent", p.Name())
 			return &HandleResult{Error: true, NeedsSession: p.Name()}
@@ -146,6 +159,7 @@ func (r *Router) HandleWithAttachments(ctx context.Context, channelID, content s
 				// elsewhere. Say so instead of answering from another agent.
 				return &HandleResult{Error: true, BusySession: p.Name()}
 			}
+			failures = append(failures, Failure{Agent: p.Name(), Err: err})
 			continue
 		}
 
@@ -167,7 +181,7 @@ func (r *Router) HandleWithAttachments(ctx context.Context, channelID, content s
 		return result
 	}
 
-	return &HandleResult{Error: true}
+	return &HandleResult{Error: true, Failures: failures}
 }
 
 // needsSessionChoice: failing over to an agent that has saved sessions but
@@ -193,11 +207,16 @@ func countImages(parts []provider.ContentPart) int {
 // running on this channel's agent session (like typing to Claude Code
 // mid-task). Returns false when there is no live steerable run —
 // the caller should fall back to its busy handling.
+//
+// Only the channel's current agent is steered. After a switch, the agent
+// left behind may still be finishing its last request; a message typed now
+// is for the new agent and must not end up in the old one's run.
 func (r *Router) Steer(channelID, content string) bool {
 	sess := r.sessions.GetOrCreate(channelID)
+	agent := r.AgentFor(channelID)
 	for _, p := range r.providers {
 		st, ok := p.(provider.Steerable)
-		if !ok {
+		if !ok || p.Name() != agent {
 			continue
 		}
 		n, ok := sess.NativeSession(p.Name())
@@ -365,8 +384,10 @@ func (r *Router) tryProvider(
 	return nil, fmt.Errorf("max tool iterations (%d) reached", r.maxIterations)
 }
 
-// orderFor returns the providers to try for a channel: the channel's
-// agent first, then the failover chain.
+// orderFor returns the providers to try for a channel. A channel that has
+// picked its agent gets that agent and no other, whatever state it is in —
+// out of usage included: moving on is the user's call (!model, !handoff).
+// The PROVIDER_PRIORITY chain is for channels that never picked one.
 func (r *Router) orderFor(sess *session.Session) []provider.Provider {
 	byName := make(map[string]provider.Provider, len(r.providers))
 	for _, p := range r.providers {
@@ -381,7 +402,9 @@ func (r *Router) orderFor(sess *session.Session) []provider.Provider {
 			out = append(out, p)
 		}
 	}
-	add(sess.GetAgent())
+	if add(sess.GetAgent()); len(out) > 0 {
+		return out
+	}
 	for _, name := range r.failover {
 		add(name)
 	}
@@ -405,6 +428,23 @@ func (r *Router) DefaultAgent() string {
 		return r.providers[0].Name()
 	}
 	return ""
+}
+
+// picked reports whether the channel's agent was chosen by the user and is
+// available, rather than being the default.
+func (r *Router) picked(sess *session.Session) bool {
+	agent := sess.GetAgent()
+	for _, p := range r.providers {
+		if agent != "" && p.Name() == agent {
+			return true
+		}
+	}
+	return false
+}
+
+// Picked reports whether the user chose channelID's agent.
+func (r *Router) Picked(channelID string) bool {
+	return r.picked(r.sessions.GetOrCreate(channelID))
 }
 
 // AgentFor is the provider the channel's next request goes to first.
@@ -495,13 +535,6 @@ func (r *Router) GetDebug(channelID string) *DebugInfo {
 	return r.debugInfo[channelID]
 }
 
-// runAgent sends one turn to an agent that keeps its own session.
-//
-// The agent resumes its native session for this channel. If the channel
-// talked to other agents since this one last spoke, the turns it missed
-// go in front of the message. The session is replaced only when the agent
-// reports it no longer exists; cancels, timeouts and failed runs keep it,
-// so the next message continues the same conversation.
 // How long a request waits for a session another process still holds:
 // busyRetries tries, busyRetryDelay apart (about 40s).
 var (
@@ -509,6 +542,16 @@ var (
 	busyRetryDelay = 5 * time.Second
 )
 
+// runAgent sends one turn to an agent that keeps its own session.
+//
+// The agent resumes its native session for this channel and gets the
+// user's message as typed. What other agents said is never added on its
+// own: a !handoff note is the one way across. (The exception is a channel
+// that never picked an agent and runs on the PROVIDER_PRIORITY chain, where
+// the next in line has to know what it is taking over.) The session is
+// replaced only when the agent reports it no longer exists; cancels,
+// timeouts and failed runs keep it, so the next message continues the same
+// conversation.
 func (r *Router) runAgent(
 	parentCtx context.Context,
 	sa provider.SessionAware,
@@ -527,15 +570,15 @@ func (r *Router) runAgent(
 		OnStatus:     onStatus,
 	}
 
-	// What the agent hasn't seen since its pointer goes in front: after a
-	// failover, the turns another agent answered. A plain switch moves the
-	// pointer up (MarkSwitched), so nothing is carried over then.
 	native, resume := sess.NativeSession(name)
 	runDir := sessionDir(sa, sess, native, resume)
 	req.Dir = runDir
 	req.SessionID = native.ID
 	req.KeepPrompt = native.Attached
-	req.Message = withHandoff(sess.Between(native.Synced, userSeq), content, !resume)
+	req.Message = content
+	if !r.picked(sess) {
+		req.Message = withHandoff(sess.Between(native.Synced, userSeq), content, !resume)
+	}
 	note := sess.PendingHandoff(name)
 	req.Message = withHandoffNote(note, req.Message)
 	// A session that last ran somewhere else (an older pigeon-claw moved
@@ -574,13 +617,14 @@ func (r *Router) runAgent(
 
 	if errors.Is(err, provider.ErrSessionNotFound) {
 		// The agent lost the session (deleted, or the first run died
-		// before saving it). Start a new one carrying the whole log.
+		// before saving it). Start a new one carrying its own part of the
+		// log — not what the user discussed with other agents.
 		slog.Warn("agent session missing, starting a new one from the log",
 			"agent", name, "session_id", req.SessionID, "error", err)
-		sess.DropNativeSession(name)
+		sess.LoseNativeSession(name)
 		req.SessionID = ""
 		req.KeepPrompt = false
-		req.Message = withHandoffNote(note, withHandoff(sess.Between(0, userSeq), content, true))
+		req.Message = withHandoffNote(note, withHandoff(turnsWith(name, sess.Between(native.Start, userSeq)), content, true))
 
 		ctx2, cancel2 := context.WithCancel(parentCtx)
 		defer cancel2()

@@ -144,7 +144,8 @@ func (b *Bot) watchChannels(stop <-chan struct{}) {
 
 // buildProviders returns every usable provider and the failover chain.
 //
-// The chain is PROVIDER_PRIORITY, as before. Agent CLIs named by AGENTS
+// The chain is PROVIDER_PRIORITY; it applies to channels that have not
+// picked an agent. Agent CLIs named by AGENTS
 // (by default every one installed) are added after it: a channel can
 // switch to them from the model picker, but they are not tried
 // automatically when the chain fails.
@@ -179,8 +180,8 @@ func buildProviders(cfg *config.Config) ([]provider.Provider, []string) {
 		"codex-cli": func() provider.Provider {
 			return provider.NewCodexCLI(cfg.CodexCLIModel)
 		},
-		"gemini-cli": func() provider.Provider {
-			return provider.NewGeminiCLI(cfg.GeminiCLIModel)
+		"antigravity-cli": func() provider.Provider {
+			return provider.NewAntigravityCLI(cfg.AntigravityCLIModel)
 		},
 	}
 
@@ -221,14 +222,14 @@ func buildProviders(cfg *config.Config) ([]provider.Provider, []string) {
 
 // agentInstalled says whether each agent CLI can run on this machine.
 var agentInstalled = map[string]func() bool{
-	"claude-cli": func() bool { return provider.ClaudeInstalled() },
-	"codex-cli":  provider.CodexInstalled,
-	"gemini-cli": provider.GeminiInstalled,
+	"claude-cli":      func() bool { return provider.ClaudeInstalled() },
+	"codex-cli":       provider.CodexInstalled,
+	"antigravity-cli": provider.AntigravityInstalled,
 }
 
 // switchableAgents resolves the AGENTS setting to agent names.
 func switchableAgents(setting string) []string {
-	order := []string{"claude-cli", "codex-cli", "gemini-cli"}
+	order := []string{"claude-cli", "codex-cli", "antigravity-cli"}
 	switch setting {
 	case "", "none", "off":
 		return nil

@@ -29,7 +29,7 @@ var imagePathRe = regexp.MustCompile("(?i)(?:^|[\\s(\\[`'\"])((?:~|/)[^\\s`'\"()
 // collectFiles lists the files to post with a reply: everything in the
 // outbox, plus images the reply names that this run created or changed.
 // The second covers sessions that don't know about the outbox — a
-// session taken over with !session keeps its own prompt.
+// session picked from the !model menu keeps its own prompt.
 func collectFiles(outbox, reply string, since time.Time) []string {
 	seen := map[string]bool{}
 	var files []string

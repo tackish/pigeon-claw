@@ -32,12 +32,6 @@ func (c *CodexCLI) DefaultModel() string {
 	return tomlTopLevelModel(string(data))
 }
 
-// DefaultModel is the model in ~/.gemini/settings.json ("" if none).
-func (g *GeminiCLI) DefaultModel() string {
-	home, _ := os.UserHomeDir()
-	return jsonModel(filepath.Join(home, ".gemini", "settings.json"))
-}
-
 var tomlModelLine = regexp.MustCompile(`^model\s*=\s*"([^"]+)"`)
 
 // tomlTopLevelModel finds `model = "…"` before the first [table].

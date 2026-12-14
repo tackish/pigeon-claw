@@ -14,7 +14,7 @@ import (
 	"syscall"
 )
 
-// Helpers shared by the agent CLIs (claude, codex, gemini): each runs as a
+// Helpers shared by the agent CLIs (claude, codex, agy): each runs as a
 // child process in the user's home directory, streams JSON lines, and keeps
 // its own session on disk.
 
@@ -29,7 +29,7 @@ func NewSessionID() string {
 }
 
 // agentWorkDir is where every agent CLI runs. It must not vary between
-// turns: Claude Code and Gemini CLI file sessions under the working
+// turns: Claude Code files sessions under the working
 // directory, so a different cwd cannot find the session to resume.
 func agentWorkDir() string {
 	home, _ := os.UserHomeDir()

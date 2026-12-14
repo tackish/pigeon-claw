@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -12,161 +14,187 @@ import (
 	"github.com/tackish/pigeon-claw/provider"
 )
 
-// Custom IDs of the !session menu: pick attaches and switches to the
-// session's agent; map ("!session codex") only fills that agent's slot.
-const (
-	sessionSelectID = "session:pick"
-	sessionMapID    = "session:map"
-)
+// sessionSelectPrefix marks the session menu under the model menus; the
+// agent whose sessions it lists follows.
+const sessionSelectPrefix = "session:"
 
-// offeredSession is one entry of a !session menu.
+// New sessions in the session menu: in the folder being worked in
+// (newSessionValue) or in the agent's own folder.
+const newInFolderValue = "__folder__"
+
+// internalSession marks a queued pick from the session menu, "<agent>
+// <value>"; never typed by a user.
+const internalSession = "\x00session "
+
+// offeredSession is one entry of a session menu.
 type offeredSession struct {
 	agent string
 	info  provider.SessionInfo
 }
 
-// agentShortcuts are the one-word agent switches: !claude, !codex, !gemini.
-var agentShortcuts = map[string]string{
-	"!claude": "claude-cli",
-	"!codex":  "codex-cli",
-	"!gemini": "gemini-cli",
-}
-
-// listAgentSessions gathers saved sessions from every agent that can list
-// them, newest first.
-func (h *Handler) listAgentSessions(limit int) []offeredSession {
-	var all []offeredSession
+// agentSessions lists agent's saved sessions, newest first.
+func (h *Handler) agentSessions(agent string, limit int) []provider.SessionInfo {
 	for _, p := range h.router.GetProviders() {
 		lister, ok := p.(provider.SessionLister)
-		if !ok {
+		if !ok || p.Name() != agent {
 			continue
 		}
 		infos, err := lister.ListSessions(limit)
 		if err != nil {
-			slog.Warn("listing sessions failed", "agent", p.Name(), "error", err)
-			continue
+			slog.Warn("listing sessions failed", "agent", agent, "error", err)
 		}
-		for _, info := range infos {
-			all = append(all, offeredSession{agent: p.Name(), info: info})
-		}
+		return infos
 	}
-	sort.Slice(all, func(i, j int) bool { return all[i].info.Updated.After(all[j].info.Updated) })
-	if len(all) > limit {
-		all = all[:limit]
-	}
-	return all
+	return nil
 }
 
-// sendSessionPicker offers this machine's recent agent sessions. Picking
-// one makes the channel continue that very session — the same session
-// file, resumed, not a copy.
-func (h *Handler) sendSessionPicker(s *discordgo.Session, channelID, agentArg string) {
-	agentFilter := ""
-	if agentArg != "" {
-		agentFilter = resolveAgent(agentArg)
-	}
-	var sessions []offeredSession
-	for _, o := range h.listAgentSessions(200) {
-		if agentFilter == "" || o.agent == agentFilter {
-			sessions = append(sessions, o)
+// savedSessionOptions are menu entries for up to room of agent's saved
+// sessions: the one this channel uses, then those that worked in dir, then
+// the rest, each newest first.
+func (h *Handler) savedSessionOptions(channelID, agent, dir string, room int) []discordgo.SelectMenuOption {
+	store := h.router.GetSessions()
+	current, _ := store.GetOrCreate(channelID).NativeSession(agent)
+	rank := func(info provider.SessionInfo) int {
+		switch {
+		case current.ID != "" && info.ID == current.ID:
+			return 0
+		case dir != "" && filepath.Clean(info.Cwd) == filepath.Clean(dir):
+			return 1
 		}
-		if len(sessions) >= maxMenuOptions {
-			break
-		}
+		return 2
 	}
-	if len(sessions) == 0 {
-		s.ChannelMessageSend(channelID, "-# 이 머신에 이어갈 수 있는 세션이 없습니다.")
-		return
+	// Discord refuses a whole message over one repeated value.
+	seen := map[string]bool{}
+	infos := slices.DeleteFunc(slices.Clone(h.agentSessions(agent, 60)), func(info provider.SessionInfo) bool {
+		dup := seen[info.ID]
+		seen[info.ID] = true
+		return dup
+	})
+	sort.SliceStable(infos, func(i, j int) bool { return rank(infos[i]) < rank(infos[j]) })
+	if len(infos) > room {
+		infos = infos[:room]
 	}
 
-	current := h.router.GetSessions().GetOrCreate(channelID).NativeSessions()
-	// A menu may preselect one option: the session the channel's own agent
-	// runs. Other agents' sessions here are only labelled.
-	inUse := h.router.AgentFor(channelID)
-	options := make([]discordgo.SelectMenuOption, 0, len(sessions))
-	for _, o := range sessions {
-		value := o.agent + "|" + o.info.ID
-		h.offered.Store(value, o)
-
-		desc := relativeTime(o.info.Updated) + " · " + shortPath(o.info.Cwd)
-		here := false
-		if n, ok := current[o.agent]; ok && n.ID == o.info.ID {
-			desc = "이 채널의 " + shortAgentLabel(o.agent) + " 세션 · " + desc
-			here = o.agent == inUse
-		} else if others := h.router.GetSessions().ChannelsUsing(o.agent, o.info.ID); len(others) > 0 {
+	var options []discordgo.SelectMenuOption
+	for _, info := range infos {
+		h.offered.Store(agent+"|"+info.ID, offeredSession{agent: agent, info: info})
+		desc := relativeTime(info.Updated) + " · " + shortPath(info.Cwd)
+		switch r := rank(info); {
+		case r == 0:
+			desc = "지금 세션 · " + desc
+		case len(store.ChannelsUsing(agent, info.ID)) > 0:
 			desc = "다른 채널에서 사용 중 · " + desc
+		case r == 1:
+			desc = "같은 폴더 · " + desc
 		}
 		options = append(options, discordgo.SelectMenuOption{
-			Label:       truncate("["+shortAgentLabel(o.agent)+"] "+o.info.Title, 100),
-			Value:       value,
+			Label:       truncate(orDefault(info.Title, info.ID), 100),
+			Value:       info.ID,
 			Description: truncate(desc, 100),
-			Default:     here,
 		})
 	}
-
-	content := "**이어갈 세션 선택**\n" +
-		"-# 고른 세션을 그대로 이어서 씁니다 (복사하지 않음). 채널은 그 세션의 에이전트로 바뀌고, 세션은 원래 작업하던 폴더에서 실행됩니다.\n"
-	customID := sessionSelectID
-	// Naming the agent in use is the same as plain !session: the pick
-	// replaces the session it is running now. Only another agent's slot
-	// is filled without switching.
-	if agentFilter != "" && agentFilter != h.router.AgentFor(channelID) {
-		content = fmt.Sprintf("**%s 세션 지정**\n"+
-			"-# 이 채널의 %s 칸에 넣기만 하고, 지금 쓰는 에이전트는 바꾸지 않습니다. 전환·인계·자동 전환 때 이 세션을 이어갑니다.\n",
-			agentLabel(agentFilter), agentLabel(agentFilter))
-		customID = sessionMapID
-	}
-	content += "-# 같은 세션을 터미널에서 동시에 쓰지는 마세요."
-	_, err := s.ChannelMessageSendComplex(channelID, &discordgo.MessageSend{
-		Content: content,
-		Components: []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-			discordgo.SelectMenu{CustomID: customID, Placeholder: "세션 선택", Options: options},
-		}}},
-	})
-	if err != nil {
-		slog.Warn("failed to send session picker", "error", err)
-	}
+	return options
 }
 
-// handleSessionSelect attaches the picked session to the channel.
+// sessionMenu is the menu of agent's sessions for the channel: new ones
+// first, then the saved ones.
+func (h *Handler) sessionMenu(channelID, agent string) discordgo.SelectMenu {
+	here, own := h.router.SessionDir(channelID, agent), h.router.AgentFolder(agent)
+	options := []discordgo.SelectMenuOption{{
+		Label:       "새 세션으로 시작",
+		Value:       newSessionValue,
+		Description: truncate("지금 폴더에서 · "+shortPath(here), 100),
+	}}
+	if filepath.Clean(here) != own {
+		options = append(options, discordgo.SelectMenuOption{
+			Label:       "새 세션으로 시작 (전용 폴더)",
+			Value:       newInFolderValue,
+			Description: truncate(shortPath(own), 100),
+		})
+	}
+	placeholder := agentLabel(agent) + " 세션 — 새 세션으로 시작합니다"
+	current, has := h.router.GetSessions().GetOrCreate(channelID).NativeSession(agent)
+	if has {
+		placeholder = agentLabel(agent) + " 세션 — 지금 `" + truncate(current.ID, 9) + "`"
+	}
+	for _, o := range h.savedSessionOptions(channelID, agent, here, maxMenuOptions-len(options)) {
+		o.Default = has && o.Value == current.ID
+		options = append(options, o)
+	}
+	return discordgo.SelectMenu{CustomID: sessionSelectPrefix + agent, Placeholder: placeholder, Options: options}
+}
+
+// handleSessionSelect applies a pick from the session menu. It goes through
+// the channel's queue: a request still running would otherwise save its
+// own session back over the one picked.
 func (h *Handler) handleSessionSelect(s *discordgo.Session, i *discordgo.InteractionCreate) bool {
 	data := i.MessageComponentData()
-	if data.CustomID != sessionSelectID && data.CustomID != sessionMapID {
+	agent, ok := strings.CutPrefix(data.CustomID, sessionSelectPrefix)
+	if !ok {
 		return false
 	}
-	if len(data.Values) == 0 {
-		h.respondToComponent(s, i, "선택된 세션이 없습니다.")
+	if len(data.Values) == 0 || !h.isAgentName(agent) {
+		h.respondToComponent(s, i, "지난 메뉴입니다. `!model`을 다시 여세요.")
 		return true
 	}
-	value := data.Values[0]
+	if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseDeferredMessageUpdate,
+	}); err != nil {
+		slog.Warn("interaction ack failed", "error", err)
+	}
+	if _, busy := h.activeRequests.Load(i.ChannelID); busy {
+		s.ChannelMessageSend(i.ChannelID, "-# 지금 요청이 끝나면 세션을 바꿉니다.")
+	}
+	h.dispatch(s, &discordgo.MessageCreate{Message: &discordgo.Message{
+		ChannelID: i.ChannelID,
+		Content:   internalSession + agent + " " + data.Values[0],
+		Author:    &discordgo.User{},
+	}}, false)
+	h.redrawPicker(s, i)
+	return true
+}
 
-	var picked offeredSession
-	if v, ok := h.offered.Load(value); ok {
-		picked = v.(offeredSession)
+// runSessionPick applies a queued pick. Runs in the channel's queue slot.
+func (h *Handler) runSessionPick(s *discordgo.Session, m *discordgo.MessageCreate) {
+	agent, value, ok := strings.Cut(strings.TrimPrefix(m.Content, internalSession), " ")
+	if !ok {
+		return
+	}
+	s.ChannelMessageSend(m.ChannelID, "-# "+h.applySession(m.ChannelID, agent, value))
+}
+
+// applySession puts the channel on agent with the session picked, and
+// returns what to tell the user.
+func (h *Handler) applySession(channelID, agent, value string) string {
+	if value == newSessionValue || value == newInFolderValue {
+		dir := h.router.SessionDir(channelID, agent)
+		if value == newInFolderValue {
+			dir = h.router.AgentFolder(agent)
+		}
+		if err := h.router.NewSession(channelID, agent, dir); err != nil {
+			return "⚠️ 새 세션을 만들지 못했습니다: " + err.Error()
+		}
+		return fmt.Sprintf("🆕 이 채널 → 새 **%s** 세션 · 📁 `%s`. 다음 메시지부터 새 대화입니다.", agentLabel(agent), shortPath(dir))
+	}
+
+	var info provider.SessionInfo
+	if v, ok := h.offered.Load(agent + "|" + value); ok {
+		info = v.(offeredSession).info
 	} else {
 		// The menu outlived a restart: look the session up again.
-		for _, o := range h.listAgentSessions(200) {
-			if o.agent+"|"+o.info.ID == value {
-				picked = o
-				break
+		for _, o := range h.agentSessions(agent, 200) {
+			if o.ID == value {
+				info = o
 			}
 		}
 	}
-	if picked.agent == "" {
-		h.respondToComponent(s, i, "세션을 찾을 수 없습니다. `!session`으로 목록을 다시 여세요.")
-		return true
+	if info.ID == "" {
+		return "세션을 찾을 수 없습니다. `!model`을 다시 여세요."
 	}
-
-	moved := h.attachSession(i.ChannelID, picked.agent, picked.info.ID, picked.info.Cwd)
-	text := fmt.Sprintf("**%s** 칸 → 세션 `%s` (📁 `%s` — 이 세션이 작업하던 폴더에서 실행)",
-		agentLabel(picked.agent), truncate(picked.info.Title, 60), shortPath(picked.info.Cwd))
-	if data.CustomID == sessionSelectID {
-		h.router.GetSessions().GetOrCreate(i.ChannelID).SetAgentModel(picked.agent, "", false)
-		text = "이 채널 → " + text + " 를 이어갑니다"
-	}
-	text += moved
-	h.respondToComponent(s, i, text)
-	return true
+	moved := h.attachSession(channelID, agent, info.ID, info.Cwd)
+	h.router.GetSessions().GetOrCreate(channelID).SetAgentModel(agent, "", false)
+	return fmt.Sprintf("이 채널 → **%s** 세션 `%s` 을 이어갑니다 · 📁 `%s`%s",
+		agentLabel(agent), truncate(orDefault(info.Title, info.ID), 60), shortPath(info.Cwd), moved)
 }
 
 // attachSession puts an existing session in agent's slot for this channel.

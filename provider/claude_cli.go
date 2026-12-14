@@ -19,6 +19,7 @@ import (
 
 type ClaudeCLI struct {
 	modelSetting
+	models   modelCache
 	fallback string
 
 	steerMu  sync.Mutex

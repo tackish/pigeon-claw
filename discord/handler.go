@@ -57,7 +57,7 @@ type Handler struct {
 
 	// Latest subscription usage per agent — see usage.go.
 	usage usageTracker
-	// Sessions last offered by !session, by menu value.
+	// Sessions last offered in a menu, by "agent|id".
 	offered sync.Map
 	// Requests whose failover waits for a session choice, by message ID.
 	failoverPending sync.Map
@@ -222,8 +222,8 @@ func (h *Handler) runGuarded(s *discordgo.Session, m *discordgo.MessageCreate) {
 		h.runCompact(s, m)
 		return
 	}
-	if strings.HasPrefix(m.Content, internalNew) {
-		h.runNewSession(s, m)
+	if strings.HasPrefix(m.Content, internalSession) {
+		h.runSessionPick(s, m)
 		return
 	}
 	h.processRequest(s, m)
@@ -535,13 +535,16 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	// Error case: send error message with 🔄 for retry
 	if result.Error {
 		s.MessageReactionAdd(m.ChannelID, m.ID, "❌")
-		text := h.msgs.AllProvidersFailed
+		text, buttons := h.failureReply(result.Failures)
+		for _, f := range result.Failures {
+			go h.refreshUsage(s, f.Agent) // often a limit: show where it stands
+		}
 		if a := result.BusySession; a != "" {
 			text = fmt.Sprintf("⚠️ 이 채널의 %s 세션이 다른 프로그램(%s 앱·VS Code·터미널 등)에서 열려 있어 이어갈 수 없습니다. "+
-				"거기서 그 대화를 닫고 🔄 를 누르거나, `!session %s`로 다른 세션을 고르세요.",
-				agentLabel(a), agentLabel(a), strings.TrimSuffix(a, "-cli"))
+				"거기서 그 대화를 닫고 🔄 를 누르거나, `!model`에서 다른 세션을 고르세요.",
+				agentLabel(a), agentLabel(a))
 		}
-		errMsg, _ := s.ChannelMessageSend(m.ChannelID, text)
+		errMsg, _ := s.ChannelMessageSendComplex(m.ChannelID, &discordgo.MessageSend{Content: text, Components: buttons})
 		if errMsg != nil {
 			s.MessageReactionAdd(m.ChannelID, errMsg.ID, "🔄")
 			h.retryMessages.Store(errMsg.ID, &retryInfo{
@@ -664,6 +667,15 @@ func (h *Handler) downloadAttachments(attachments []*discordgo.MessageAttachment
 	return parts
 }
 
+// removedCommands says where the commands that are gone went.
+var removedCommands = map[string]string{
+	"!claude":  "에이전트와 모델은 `!model` 메뉴에서 고르세요.",
+	"!codex":   "에이전트와 모델은 `!model` 메뉴에서 고르세요.",
+	"!gemini":  "Gemini 모델은 `!model` 메뉴의 Antigravity에 있습니다.",
+	"!new":     "새 세션은 `!model` 맨 아래 세션 메뉴에서 시작하세요.",
+	"!session": "세션은 `!model` 맨 아래 세션 메뉴에서 고르세요.",
+}
+
 func (h *Handler) handleBuiltinCommand(s *discordgo.Session, m *discordgo.MessageCreate) bool {
 	content := strings.TrimSpace(m.Content)
 
@@ -718,22 +730,8 @@ func (h *Handler) handleBuiltinCommand(s *discordgo.Session, m *discordgo.Messag
 		h.queueCompact(s, m.ChannelID)
 		return true
 
-	case content == "!new" || strings.HasPrefix(content, "!new "):
-		h.queueNewSession(s, m.ChannelID, strings.TrimSpace(strings.TrimPrefix(content, "!new")))
-		return true
-
-	case content == "!model":
+	case content == "!model" || strings.HasPrefix(content, "!model "):
 		h.sendModelPicker(s, m.ChannelID)
-		return true
-
-	case agentShortcuts[strings.Fields(content + " x")[0]] != "":
-		// !codex — switch, keeping Codex's model in this channel
-		// !codex gpt-5.5 — switch and set the model
-		h.requestAgentShortcut(s, m.ChannelID, content)
-		return true
-
-	case content == "!session" || strings.HasPrefix(content, "!session "):
-		h.sendSessionPicker(s, m.ChannelID, strings.TrimSpace(strings.TrimPrefix(content, "!session")))
 		return true
 
 	case content == "!handoff" || strings.HasPrefix(content, "!handoff "):
@@ -756,12 +754,9 @@ func (h *Handler) handleBuiltinCommand(s *discordgo.Session, m *discordgo.Messag
 		h.handleChannel(s, m.ChannelID, strings.TrimSpace(strings.TrimPrefix(content, "!channel")))
 		return true
 
-	case strings.HasPrefix(content, "!model "):
-		// !model <model>             — switch to the agent that runs it
-		// !model <agent>             — switch, keep the agent's model
-		// !model <agent> <model>     — switch and set the model
-		// !model <agent> default     — switch and clear the model
-		h.requestModelCommand(s, m.ChannelID, strings.Fields(content[7:]))
+	case removedCommands[strings.Fields(content + " x")[0]] != "":
+		// Answered here: let through, it would go to the agent as a request.
+		s.ChannelMessageSend(m.ChannelID, "-# 없어진 명령입니다. "+removedCommands[strings.Fields(content)[0]])
 		return true
 	}
 
@@ -927,46 +922,13 @@ func (h *Handler) OnReactionAdd(s *discordgo.Session, r *discordgo.MessageReacti
 	}}, false)
 }
 
-var agentChoices = []*discordgo.ApplicationCommandOptionChoice{
-	{Name: "claude", Value: "claude"},
-	{Name: "codex", Value: "codex"},
-	{Name: "gemini", Value: "gemini"},
-}
-
-func modelOption(desc string) []*discordgo.ApplicationCommandOption {
-	return []*discordgo.ApplicationCommandOption{{
-		Type: discordgo.ApplicationCommandOptionString, Name: "model", Description: desc,
-	}}
-}
-
 var slashCommands = []*discordgo.ApplicationCommand{
 	{Name: "help", Description: "Show available commands"},
 	{Name: "reset", Description: "Reset current channel session"},
-	{
-		Name:        "new",
-		Description: "Start over on a new session in ~/pigeon-claw-sessions/<agent>",
-		Options: []*discordgo.ApplicationCommandOption{{
-			Type: discordgo.ApplicationCommandOptionString, Name: "agent",
-			Description: "Agent for the new session (empty: this channel's)",
-			Choices:     agentChoices,
-		}},
-	},
 	{Name: "cancel", Description: "Cancel the current request"},
 	{Name: "update", Description: "Update pigeon-claw to the latest release and restart"},
 	{Name: "status", Description: "Show providers, models, queue and last error"},
-	{Name: "model", Description: "Pick this channel's agent and model", Options: modelOption("Model to switch to (empty: pick from a menu)")},
-	{Name: "claude", Description: "Switch this channel to Claude Code", Options: modelOption("Claude model (empty: keep this channel's)")},
-	{Name: "codex", Description: "Switch this channel to Codex", Options: modelOption("Codex model (empty: keep this channel's)")},
-	{Name: "gemini", Description: "Switch this channel to Gemini CLI", Options: modelOption("Gemini model (empty: keep this channel's)")},
-	{
-		Name:        "session",
-		Description: "Continue one of this machine's Claude/Codex sessions here",
-		Options: []*discordgo.ApplicationCommandOption{{
-			Type: discordgo.ApplicationCommandOptionString, Name: "agent",
-			Description: "Only set this agent's session, without switching",
-			Choices:     agentChoices,
-		}},
-	},
+	{Name: "model", Description: "Pick this channel's agent, model and session from a menu"},
 	{
 		Name:        "handoff",
 		Description: "Hand over to another model, with a note from the current agent",

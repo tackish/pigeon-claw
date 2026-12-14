@@ -38,8 +38,10 @@ func (c *ClaudeCLI) Usage(ctx context.Context) ([]RateLimit, error) {
 	return limits, nil
 }
 
-// "Current week (all models): 84% used · resets Jan 9 at 9am (Asia/Seoul)"
-var claudeUsageLine = regexp.MustCompile(`^Current (session|week)(?: \(([^)]+)\))?: (\d+(?:\.\d+)?)% used(?: · resets (.+))?$`)
+// "Current week (all models): 84% used · day 4 of 7 · resets Jan 9 at 9am (Asia/Seoul)"
+// — the parts after "used" come and go between CLI versions, so only the
+// "resets" one is looked for.
+var claudeUsageLine = regexp.MustCompile(`^Current (session|week)(?: \(([^)]+)\))?: (\d+(?:\.\d+)?)% used(.*)$`)
 
 func parseClaudeUsage(text string, now time.Time) []RateLimit {
 	var out []RateLimit
@@ -49,7 +51,13 @@ func parseClaudeUsage(text string, now time.Time) []RateLimit {
 			continue
 		}
 		pct, _ := strconv.ParseFloat(m[3], 64)
-		l := RateLimit{Window: "7d", UsedPercent: pct, ResetsAt: parseResetText(m[4], now)}
+		var resets string
+		for _, part := range strings.Split(m[4], "·") {
+			if r, ok := strings.CutPrefix(strings.TrimSpace(part), "resets "); ok {
+				resets = r
+			}
+		}
+		l := RateLimit{Window: "7d", UsedPercent: pct, ResetsAt: parseResetText(resets, now)}
 		if m[1] == "session" {
 			l.Window = "5h"
 		}

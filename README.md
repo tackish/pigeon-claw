@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>A lightweight Discord-based remote Mac agent.</strong><br>
-  Control your Mac through Discord chat — powered by LLMs with automatic failover.
+  Control your Mac through Discord chat — powered by LLMs, with switching between agents.
 </p>
 
 <p align="center">
@@ -53,20 +53,20 @@ pigeon-claw (same request):
 | **Memory** | File-persisted sessions, zero prompt overhead | Vector DB + JSONL loaded into context |
 | **Language** | Go (single binary, zero runtime deps) | Node.js / Python |
 | **Providers** | Claude CLI + OpenAI + Gemini + Ollama | Claude only |
-| **Failover** | Automatic with context export | None |
+| **Switching agents** | From a menu, per channel; handoff note on request | None |
 | **Sessions** | Survives crashes (JSON on disk) | In-memory (lost on restart) |
 | **Setup** | Interactive wizard (`pigeon-claw init`) | Manual config |
 | **Diagnostics** | `pigeon-claw doctor` | None |
 
 ## Features
 
-- **Multi-provider** — Claude CLI, Codex CLI, Gemini CLI, Claude API, OpenAI, Gemini, Ollama
-- **Agent switching** — Each channel picks its own agent and model (Claude Code, Codex, Gemini CLI). Switching keeps the conversation going
+- **Multi-provider** — Claude CLI, Codex CLI, Antigravity CLI, Claude API, OpenAI, Gemini, Ollama
+- **Agent switching** — Each channel picks its own agent and model (Claude Code, Codex, Antigravity). The agent you pick is the only one that answers; nothing moves to another by itself
 - **Per-channel sessions** — One long-lived native session per agent per channel, resumed every turn
 - **Mention mode** — Respond to all messages or only when @mentioned
-- **Runtime model switching** — Pick an agent and model from a dropdown with `!model`, or `!claude` / `!codex` in one word
-- **Switch or hand over** — `!codex` just switches; `!handoff gpt-5.5` has the current agent write a handoff note and moves to that model
-- **Continue existing sessions** — `!session` attaches one of the machine's Claude Code / Codex sessions to a channel and resumes that very session (no copy)
+- **Runtime model switching** — Pick an agent and model from a dropdown with `!model`, filled with what each CLI offers your account right now
+- **Switch or hand over** — `!model` just switches; `!handoff gpt-5.5` has the current agent write a handoff note and moves to that model
+- **Continue existing sessions** — `!model` also attaches one of the machine's Claude Code / Codex / Antigravity sessions to a channel and resumes that very session (no copy)
 - **Images in chat** — Agents drop screenshots/files in `$PIGEON_OUTBOX` and they are posted automatically
 - **Usage always visible** — Every agent's subscription usage (e.g. `Claude 7d 40% · Codex 30d 25%`) in the bot's Discord status and under every reply, re-read every 5 minutes (`claude -p /usage`, Codex's own session files — no model turn). Crossing 80/90/95% shows a one-click handoff once
 - **Token tracking** — Shows provider + token count on every response
@@ -201,7 +201,7 @@ Or, from a channel the bot already answers in: `!channel add <channel ID or #cha
 |---|---|---|
 | `claude-cli` | Runs Claude CLI (recommended) | [Claude Max/Pro](https://claude.ai) + `claude login` |
 | `codex-cli` | Runs OpenAI Codex CLI (`codex exec`) | `codex` installed and logged in |
-| `gemini-cli` | Runs Gemini CLI headless (`gemini -p`) | `gemini` installed and authenticated |
+| `antigravity-cli` | Runs Google's Antigravity CLI headless (`agy`) — Gemini models | `agy` installed and signed in |
 | `claude` | Anthropic API | `ANTHROPIC_API_KEY` |
 | `openai` | OpenAI API | `OPENAI_API_KEY` |
 | `gemini` | Google Gemini API | `GEMINI_API_KEY` |
@@ -212,27 +212,29 @@ Or, from a channel the bot already answers in: `!channel add <channel ID or #cha
 PROVIDER_PRIORITY=claude-cli,ollama
 ```
 
-When a provider fails (error, rate limit, timeout), pigeon-claw automatically tries the next one in `PROVIDER_PRIORITY`.
+In a channel that has not picked an agent, a provider that fails (error, rate limit, timeout) is followed by the next one in `PROVIDER_PRIORITY`. List a single provider to turn that off. Once a channel has picked an agent, only that agent answers there.
+
+`antigravity-cli` replaces `gemini-cli`: Google closed Gemini CLI to personal accounts in June 2026. Google's terms do not allow sharing one person's Antigravity quota with others, so keep it to channels only you use.
 
 ### Switching agents, handing over, and sessions
 
 Agent CLIs that are installed (`AGENTS=auto`, the default) show up in `!model` even when they are not in `PROVIDER_PRIORITY`. Each channel keeps its own choice. The model menus list what each CLI offers right now; `!model` also shows the plan Codex is signed in with. After upgrading a ChatGPT plan, sign in to Codex again (`codex login`) — it keeps the old plan until its login refreshes — and the new models show up in pigeon-claw at once.
 
-- **Switch** — `!claude`, `!codex`, `!model …`, the picker. Only the agent changes: it continues *its own* session in this channel (or starts a new one). No context crosses over. Changing only the model keeps the same session (`claude --resume <id> --model …`).
+- **Switch** — `!model`. Only the agent changes: it continues *its own* session in this channel (or starts a new one). No context crosses over. Changing only the model keeps the same session (`claude --resume <id> --model …`).
 - **Hand over** — `!handoff <model>`, e.g. `!handoff gpt-5.5` (or `!handoff codex` to keep Codex's model; no argument opens a menu). Only the target is named — the agent and model in use are known. The agent being left writes a handoff note (goal, state, decisions, next steps), and the next agent gets it with your next message. If the old agent can't answer (e.g. it hit its usage limit), the conversation log stands in for the note.
-- **Failover** — when the channel's agent fails, the next one in `PROVIDER_PRIORITY` takes over with the conversation so far. Agents outside `PROVIDER_PRIORITY` are never used automatically.
+- **When the agent can't answer** (usage limit, error) — the reply says why, with buttons to switch or hand over; 🔄 then runs the same message on the agent you moved to. The bot never moves a channel off the agent you picked, and never passes its conversation to another one unless you ask with `!handoff`. Only channels that never picked an agent fall back along `PROVIDER_PRIORITY`, taking the conversation along.
 
-**One session slot per agent per channel.** `channel_<id>.json` holds e.g. `claude-cli → <session id>`, `codex-cli → <session id>`. When a switch, handoff or failover reaches an agent whose slot is empty, pigeon-claw asks first: continue one of its existing sessions, or start a new one. Fill the slots up front with `!session claude` / `!session codex` and it never asks. Naming the agent the channel already uses is the same as plain `!session`.
+**One session slot per agent per channel.** `channel_<id>.json` holds e.g. `claude-cli → <session id>`, `codex-cli → <session id>`. A switch to an agent whose slot is empty starts a new session; the menu at the bottom of `!model` offers its existing ones. A handoff asks first, as the note goes to the session you pick.
 
 ### Folders and existing sessions
 
 pigeon-claw does not choose a folder. A session already knows the repo it works on: a resumed session runs in the folder its own file records (where it was started). A new session — e.g. Codex taking over from Claude — starts in the folder the channel's last turn ran in, so it works on the same repo; with no earlier turn, in your home folder.
 
-`!session` lists recent Claude Code and Codex sessions on the bot's machine. Picking one **resumes that session itself** (`claude --resume <id>` / `codex exec resume <id>`, the same session file — nothing is copied) in its own folder, and leaves its own system prompt alone. Don't drive the same session from a terminal at the same time.
+The last menu of `!model` is for the sessions of the agent in use; pick another agent's model and it lists that one's. On top are new sessions: in the folder the channel works in, or in the agent's own folder, `~/pigeon-claw-sessions/<agent>` (made if missing; switching agents there moves to that agent's folder). Only that agent starts over; the others keep their sessions in the channel. Below them are that agent's sessions on the bot's machine — those from the same folder first, then the latest. Picking one **resumes that session itself** (`claude --resume <id>` / `codex exec resume <id>`, the same session file — nothing is copied) in its own folder, and leaves its own system prompt alone. Don't drive the same session from a terminal at the same time.
 
 ### Images and files
 
-Agents get a `$PIGEON_OUTBOX` folder; anything saved there (e.g. `screencapture -x "$PIGEON_OUTBOX/screen.png"`) is posted to the chat with the reply. The default prompt tells agents to do this on their own. Images a reply names that the run created are posted too, so sessions attached with `!session` work without the prompt.
+Agents get a `$PIGEON_OUTBOX` folder; anything saved there (e.g. `screencapture -x "$PIGEON_OUTBOX/screen.png"`) is posted to the chat with the reply. The default prompt tells agents to do this on their own. Images a reply names that the run created are posted too, so sessions picked in `!model` work without the prompt.
 
 ### Long-running work and sub-agents
 
@@ -283,15 +285,15 @@ Run `pigeon-claw -h` for the full list.
 | `USAGE_WARNINGS` | No | on | `off` stops the usage warnings under replies (usage is still shown) |
 | `MENTION_CHANNELS` | No | - | Channels that respond only to @mentions |
 | `SYSTEM_PROMPT_FILE` | No | `~/.pigeon-claw/prompt.md` | Custom prompt file path |
-| `REQUEST_TIMEOUT` | No | none | Optional limit per API provider call (e.g. `60s`). Nothing times out by default; agent CLI runs (Claude Code, Codex, Gemini CLI) never do — `!cancel` stops one |
+| `REQUEST_TIMEOUT` | No | none | Optional limit per API provider call (e.g. `60s`). Nothing times out by default; agent CLI runs (Claude Code, Codex, Antigravity) never do — `!cancel` stops one |
 | `EXEC_TIMEOUT` | No | `60s` | Shell command timeout |
 | `MAX_TOOL_ITERATIONS` | No | `10` | Max tool use loop iterations |
 | `MAX_TOOL_OUTPUT` | No | `4000` | Max tool result length (chars) |
 | `SESSION_DIR` | No | `~/.pigeon-claw/sessions/` | Session file directory |
-| `AGENTS` | No | `auto` | Agent CLIs offered for switching: `auto` (installed ones), `none`, or e.g. `codex-cli,gemini-cli` |
+| `AGENTS` | No | `auto` | Agent CLIs offered for switching: `auto` (installed ones), `none`, or e.g. `codex-cli,antigravity-cli` |
 | `CLAUDE_CLI_MODEL` | No | `claude-opus-5-5[1m]` | Default claude-cli model |
 | `CODEX_CLI_MODEL` | No | (Codex config) | Default codex-cli model |
-| `GEMINI_CLI_MODEL` | No | (Gemini `auto`) | Default gemini-cli model |
+| `ANTIGRAVITY_CLI_MODEL` | No | (picked in `agy`) | Default antigravity-cli model, e.g. `gemini-4-hydrogen-high` |
 | `LOG_LEVEL` | No | `info` | `debug`, `info`, `warn`, `error` |
 
 ## Discord Commands
@@ -301,18 +303,13 @@ Type these in any channel the bot is active in:
 | Command | Description | Example |
 |---|---|---|
 | `!reset` | Start the channel's conversation over (keeps the agent/model choice) | `!reset` |
-| `!new [agent]` | Start the channel over on a new session that works in `~/pigeon-claw-sessions/<agent>` (made if missing; one folder per agent — switching agents there moves to that agent's folder). Runs after the request in progress | `!new`, `!new codex` |
 | `!cancel` | Cancel the running request and the queue. Codex sub-agents keep working; `!cancel all` stops them too | `!cancel`, `!cancel all` |
 | `!compact` | Compact the current agent's session: the agent summarizes the conversation and carries on from the summary, so later requests send fewer tokens. Runs after the request in progress; the session file keeps the full history | `!compact` |
 | `!status` | Agent, folder, sessions, usage, queue and last error | `!status` |
-| `!model` | Pick this channel's agent and model from a dropdown | `!model` |
-| `!model <model>` | Switch to the agent that runs that model and set it | `!model gpt-5.5` |
-| `!model <agent> [model]` | Switch this channel to an agent, optionally setting its model (`default` clears it) | `!model claude sonnet` |
-| `!claude` / `!codex` / `!gemini` `[model]` | Switch this channel to that agent (and model); no context carried | `!codex gpt-5.5` |
+| `!model` | Pick this channel's agent, model and session from dropdowns, or start a new session | `!model` |
 | `!usage` | Re-read every agent's usage now | `!usage` |
 | `!usage warn on\|off` | Turn the 80/90/95% warnings on or off (saved in the config) | `!usage warn off` |
 | `!handoff [model]` | Hand over to that model with a note from the current agent; no model opens a menu | `!handoff gpt-5.5` |
-| `!session [agent]` | Continue one of this machine's sessions here; naming another agent only fills its slot | `!session codex` |
 | `!channels` | List the channels this bot answers in, with each one's agent and its session's folder | `!channels` |
 | `!channel add <channel> [mention]` | Answer in another channel too; `remove` drops one. Saved to the config, no restart | `!channel add 123456789012345678` |
 
@@ -322,11 +319,8 @@ Type these in any channel the bot is active in:
 # Hand the work over to Codex on gpt-5.5, with a note from the current agent
 !handoff gpt-5.5
 
-# Just switch back to Claude — it continues its own session, nothing handed over
-!claude
-
-# Same agent, lighter model — same Claude session
-!model claude-cli claude-sonnet-5-5
+# Switch agent, model or session, or start a new one — nothing handed over
+!model
 
 # Check what's running
 !status

@@ -16,12 +16,12 @@ PROVIDER_PRIORITY=claude-cli,ollama
 
 # Agent switching (like Orca): agent CLIs a channel can switch to with
 # !model, on top of PROVIDER_PRIORITY. "auto" offers every installed one
-# (claude-cli, codex-cli, gemini-cli); "none" turns it off; or list them.
+# (claude-cli, codex-cli, antigravity-cli); "none" turns it off; or list them.
 # Agents outside PROVIDER_PRIORITY are never used for automatic failover.
 # AGENTS=auto
 # Default models (empty = the CLI's own configured model)
 # CODEX_CLI_MODEL=
-# GEMINI_CLI_MODEL=
+# ANTIGRAVITY_CLI_MODEL=
 
 # ANTHROPIC_MODEL=claude-sonnet-4-20250514
 

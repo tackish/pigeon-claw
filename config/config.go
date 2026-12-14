@@ -12,31 +12,27 @@ import (
 // DefaultClaudeCLIModel is the model the bot runs when CLAUDE_CLI_MODEL is
 // unset.
 //
-// It is a full model ID on purpose. Inheriting the CLI's own setting sounds
-// tidier, but that setting is usually an alias and aliases don't mean what
-// they look like: `opus` resolves to claude-opus-4-8, not the current Opus.
-// The CLI offers no way to enumerate models, so "always the newest" cannot be
-// resolved at runtime — it has to be stated here.
+// It is a full model ID on purpose: the model a channel runs should not
+// change under it. To follow whatever Claude Code itself defaults to, pick
+// "CLI 기본값" in !model, or set CLAUDE_CLI_MODEL to an alias such as opus.
 //
-// Keep this in step with the picker list in discord/model_picker.go; a test
-// there fails if the two drift apart. Overridable per install via
-// CLAUDE_CLI_MODEL, and per channel via the /model picker.
+// Overridable per install via CLAUDE_CLI_MODEL, and per channel via !model.
 const DefaultClaudeCLIModel = "claude-opus-5-5[1m]"
 
 type Config struct {
-	DiscordToken      string
-	AnthropicAPIKey   string
-	OpenAIAPIKey      string
-	GeminiAPIKey      string
-	OllamaHost        string
-	OllamaModel       string
-	ClaudeCLIModel    string
-	ClaudeCLIFallback string
-	CodexCLIModel     string
-	GeminiCLIModel    string
+	DiscordToken        string
+	AnthropicAPIKey     string
+	OpenAIAPIKey        string
+	GeminiAPIKey        string
+	OllamaHost          string
+	OllamaModel         string
+	ClaudeCLIModel      string
+	ClaudeCLIFallback   string
+	CodexCLIModel       string
+	AntigravityCLIModel string
 	// Agents lists agent CLIs offered for switching on top of
 	// PROVIDER_PRIORITY: "auto" (every installed one), "none", or a
-	// comma-separated list such as "codex-cli,gemini-cli".
+	// comma-separated list such as "codex-cli,antigravity-cli".
 	Agents             string
 	AnthropicModel     string
 	OpenAIModel        string
@@ -72,24 +68,24 @@ func Load() (*Config, error) {
 	loadEnvFile(home + "/.pigeon-claw/config")
 
 	cfg := &Config{
-		DiscordToken:      os.Getenv("DISCORD_TOKEN"),
-		AnthropicAPIKey:   os.Getenv("ANTHROPIC_API_KEY"),
-		OpenAIAPIKey:      os.Getenv("OPENAI_API_KEY"),
-		GeminiAPIKey:      os.Getenv("GEMINI_API_KEY"),
-		OllamaHost:        envOrDefault("OLLAMA_HOST", "http://localhost:11434"),
-		OllamaModel:       envOrDefault("OLLAMA_MODEL", "llama3"),
-		ClaudeCLIModel:    envOrDefault("CLAUDE_CLI_MODEL", DefaultClaudeCLIModel),
-		ClaudeCLIFallback: os.Getenv("CLAUDE_CLI_FALLBACK_MODEL"),
-		CodexCLIModel:     os.Getenv("CODEX_CLI_MODEL"),
-		GeminiCLIModel:    os.Getenv("GEMINI_CLI_MODEL"),
-		Agents:            strings.TrimSpace(envOrDefault("AGENTS", "auto")),
-		AnthropicModel:    envOrDefault("ANTHROPIC_MODEL", "claude-sonnet-4-20250514"),
-		OpenAIModel:       envOrDefault("OPENAI_MODEL", "gpt-4o"),
-		GeminiModel:       envOrDefault("GEMINI_MODEL", "gemini-2.0-flash"),
-		SystemPrompt:      loadSystemPrompt(),
-		LogLevel:          envOrDefault("LOG_LEVEL", "info"),
-		ResponseLanguage:  os.Getenv("RESPONSE_LANGUAGE"),
-		UsageWarnings:     !strings.EqualFold(strings.TrimSpace(os.Getenv(UsageWarningsKey)), "off"),
+		DiscordToken:        os.Getenv("DISCORD_TOKEN"),
+		AnthropicAPIKey:     os.Getenv("ANTHROPIC_API_KEY"),
+		OpenAIAPIKey:        os.Getenv("OPENAI_API_KEY"),
+		GeminiAPIKey:        os.Getenv("GEMINI_API_KEY"),
+		OllamaHost:          envOrDefault("OLLAMA_HOST", "http://localhost:11434"),
+		OllamaModel:         envOrDefault("OLLAMA_MODEL", "llama3"),
+		ClaudeCLIModel:      envOrDefault("CLAUDE_CLI_MODEL", DefaultClaudeCLIModel),
+		ClaudeCLIFallback:   os.Getenv("CLAUDE_CLI_FALLBACK_MODEL"),
+		CodexCLIModel:       os.Getenv("CODEX_CLI_MODEL"),
+		AntigravityCLIModel: os.Getenv("ANTIGRAVITY_CLI_MODEL"),
+		Agents:              strings.TrimSpace(envOrDefault("AGENTS", "auto")),
+		AnthropicModel:      envOrDefault("ANTHROPIC_MODEL", "claude-sonnet-4-20250514"),
+		OpenAIModel:         envOrDefault("OPENAI_MODEL", "gpt-4o"),
+		GeminiModel:         envOrDefault("GEMINI_MODEL", "gemini-2.0-flash"),
+		SystemPrompt:        loadSystemPrompt(),
+		LogLevel:            envOrDefault("LOG_LEVEL", "info"),
+		ResponseLanguage:    os.Getenv("RESPONSE_LANGUAGE"),
+		UsageWarnings:       !strings.EqualFold(strings.TrimSpace(os.Getenv(UsageWarningsKey)), "off"),
 	}
 
 	if cfg.DiscordToken == "" {

@@ -14,7 +14,7 @@ func TestAgentForModelName(t *testing.T) {
 		"opus":              "claude-cli",
 		"gpt-5.5":           "codex-cli",
 		"gpt-5-codex":       "codex-cli",
-		"gemini-3-pro":      "gemini-cli",
+		"gemini-4-hydrogen": "antigravity-cli",
 		"llama3":            "",
 	} {
 		if got := agentForModelName(model); got != want {

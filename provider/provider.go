@@ -117,7 +117,7 @@ type Provider interface {
 }
 
 // SessionRequest is one turn sent to an agent that keeps its own
-// conversation on disk (Claude Code, Codex, Gemini CLI).
+// conversation on disk (Claude Code, Codex, Antigravity CLI).
 type SessionRequest struct {
 	SystemPrompt string
 	Message      string
@@ -156,6 +156,15 @@ type ModelInfo struct {
 // runtime, so the picker follows what the installed CLI actually offers.
 type ModelLister interface {
 	ListModels(ctx context.Context) ([]ModelInfo, error)
+}
+
+// ModelRefresher is a ModelLister that remembers its list. ListModels
+// answers from memory; RefreshModels asks the CLI again, which takes
+// seconds, so a menu can open at once and be corrected when the answer is
+// in.
+type ModelRefresher interface {
+	ModelLister
+	RefreshModels(ctx context.Context) error
 }
 
 // Steerable is an optional interface for providers that can inject

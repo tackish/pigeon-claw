@@ -206,22 +206,27 @@ func codexThreadNames(path string) map[string]string {
 	return names
 }
 
+// readCodexSession reads a session's ID, folder and first prompt. ok is
+// false for a sub-agent's: its file starts with its own record and goes on
+// with a copy of its parent's, and it is not a conversation to pick up.
 func readCodexSession(path string) (SessionInfo, bool) {
 	head, _, err := readHeadTail(path)
 	if err != nil {
 		return SessionInfo{}, false
 	}
 	var info SessionInfo
+	subagent := false
 	sc := bufio.NewScanner(strings.NewReader(string(head)))
 	sc.Buffer(make([]byte, 64*1024), sessionHeadBytes)
 	for sc.Scan() {
 		var l struct {
 			Type    string `json:"type"`
 			Payload struct {
-				ID      string `json:"id"`
-				Cwd     string `json:"cwd"`
-				Type    string `json:"type"`
-				Role    string `json:"role"`
+				ID      string          `json:"id"`
+				Cwd     string          `json:"cwd"`
+				Source  json.RawMessage `json:"source"`
+				Type    string          `json:"type"`
+				Role    string          `json:"role"`
 				Content []struct {
 					Type string `json:"type"`
 					Text string `json:"text"`
@@ -233,7 +238,11 @@ func readCodexSession(path string) (SessionInfo, bool) {
 		}
 		switch {
 		case l.Type == "session_meta":
-			info.ID, info.Cwd = l.Payload.ID, l.Payload.Cwd
+			if info.ID == "" {
+				info.ID, info.Cwd = l.Payload.ID, l.Payload.Cwd
+				// "cli", "vscode", … or {"subagent": …}
+				subagent = strings.Contains(string(l.Payload.Source), `"subagent"`)
+			}
 		case l.Type == "response_item" && l.Payload.Type == "message" && l.Payload.Role == "user":
 			for _, c := range l.Payload.Content {
 				if t := cleanPrompt(c.Text); t != "" && info.Title == "" {
@@ -245,7 +254,7 @@ func readCodexSession(path string) (SessionInfo, bool) {
 			break
 		}
 	}
-	return info, info.ID != "" && info.Title != ""
+	return info, info.ID != "" && info.Title != "" && !subagent
 }
 
 // cleanPrompt turns a raw first message into a title. Messages that are

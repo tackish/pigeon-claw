@@ -38,7 +38,10 @@ type Native struct {
 	// Synced is the last log sequence number this session has seen. Log
 	// entries after it happened while the channel used another agent.
 	Synced int `json:"synced"`
-	// Attached marks a session taken over with !session rather than
+	// Start is the log sequence number the session began at in this channel:
+	// what came before belongs to an earlier one.
+	Start int `json:"start,omitempty"`
+	// Attached marks a session picked from the !model menu rather than
 	// started by pigeon-claw. It is the user's own session, continued
 	// as-is: pigeon-claw does not put its system prompt on it.
 	Attached bool `json:"attached,omitempty"`
@@ -335,8 +338,8 @@ func (sess *Session) NativeSession(agent string) (Native, bool) {
 }
 
 // MarkSwitched records a plain switch to agent: it carries on from its own
-// session (or a new one) without the turns other agents had. Only failover
-// and !handoff bring context across.
+// session (or a new one) without the turns other agents had. Only
+// !handoff brings context across.
 func (sess *Session) MarkSwitched(agent string) {
 	sess.mu.Lock()
 	if sess.Sessions == nil {
@@ -348,6 +351,9 @@ func (sess *Session) MarkSwitched(agent string) {
 		sess.Sessions[agent] = n
 	}
 	n.Synced = sess.Seq
+	if n.ID == "" {
+		n.Start = sess.Seq
+	}
 	sess.mu.Unlock()
 	sess.save()
 }
@@ -412,8 +418,13 @@ func (sess *Session) SetNativeSession(agent, id string, synced int) {
 		sess.Sessions = map[string]*Native{}
 	}
 	n := &Native{ID: id, Synced: synced}
-	if old := sess.Sessions[agent]; old != nil && old.ID == id && id != "" {
-		n.Attached, n.Dir = old.Attached, old.Dir
+	if old := sess.Sessions[agent]; old != nil {
+		if old.ID == id && id != "" {
+			n.Attached, n.Dir = old.Attached, old.Dir
+		}
+		if old.ID == id || old.ID == "" {
+			n.Start = old.Start
+		}
 	}
 	sess.Sessions[agent] = n
 	sess.mu.Unlock()
@@ -448,7 +459,7 @@ func (sess *Session) AttachSession(agent, id, cwd string) {
 	if sess.Sessions == nil {
 		sess.Sessions = map[string]*Native{}
 	}
-	sess.Sessions[agent] = &Native{ID: id, Synced: sess.Seq, Attached: true, Dir: cwd}
+	sess.Sessions[agent] = &Native{ID: id, Synced: sess.Seq, Start: sess.Seq, Attached: true, Dir: cwd}
 	sess.mu.Unlock()
 	sess.save()
 }
@@ -467,8 +478,31 @@ func (sess *Session) SetSessionDir(agent, dir string) {
 	}
 }
 
-// DropNativeSession forgets agent's session — for one that no longer
-// exists on the agent's side, or that moved to another channel.
+// StartOver gives agent a new session from its next message on, without
+// what was said before. Other agents' sessions in the channel stay.
+func (sess *Session) StartOver(agent string) {
+	sess.mu.Lock()
+	if sess.Sessions == nil {
+		sess.Sessions = map[string]*Native{}
+	}
+	sess.Sessions[agent] = &Native{Synced: sess.Seq, Start: sess.Seq}
+	sess.mu.Unlock()
+	sess.save()
+}
+
+// LoseNativeSession forgets the ID of a session that no longer exists on
+// the agent's side. Where it began is kept, for its replacement.
+func (sess *Session) LoseNativeSession(agent string) {
+	sess.mu.Lock()
+	if n := sess.Sessions[agent]; n != nil {
+		sess.Sessions[agent] = &Native{Synced: n.Synced, Start: n.Start}
+	}
+	sess.mu.Unlock()
+	sess.save()
+}
+
+// DropNativeSession forgets agent's session, for one that moved to another
+// channel.
 func (sess *Session) DropNativeSession(agent string) {
 	sess.mu.Lock()
 	delete(sess.Sessions, agent)
