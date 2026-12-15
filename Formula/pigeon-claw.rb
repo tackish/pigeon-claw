@@ -1,16 +1,16 @@
 class PigeonClaw < Formula
   desc "Discord-based remote Mac agent - lightweight alternative to openclaw"
   homepage "https://github.com/tackish/pigeon-claw"
-  version "0.0.72"
+  version "0.0.73"
   license "MIT"
 
   on_macos do
     if Hardware::CPU.arm?
       url "https://github.com/tackish/pigeon-claw/releases/download/v#{version}/pigeon-claw-darwin-arm64.tar.gz"
-      sha256 "924fe5b8d867bc3458b000a4f85a78d39196b89dc6bb79b46c778c5655ea906f"
+      sha256 "51ac544796979c65e44a9f83f1dac86fc282bcd29c0e4f271a27b5b8590c192c"
     else
       url "https://github.com/tackish/pigeon-claw/releases/download/v#{version}/pigeon-claw-darwin-amd64.tar.gz"
-      sha256 "ba83144cabbf084efdd5fad0c3109668ad7c04514b056e4a284bc96155b40e17"
+      sha256 "42e76c19a936be58586b57711cb92bd1fe4bc7a5e7e2f5dddcee72bc1c309717"
     end
   end
 
