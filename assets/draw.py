@@ -1,7 +1,8 @@
 """Pixel art for the pigeon-claw README: a pigeon at a console steering three
-agent robots, and a logo. Everything is drawn here, cell by cell.
+agent robots, sessions surviving a restart, and a logo. Everything is drawn
+here, cell by cell.
 
-    python3 assets/draw.py assets   # writes flow.gif and pigeon.png
+    python3 assets/draw.py assets   # writes flow.gif, sessions.gif and pigeon.png
 """
 import sys
 from PIL import Image
@@ -96,6 +97,9 @@ FONT = {
     "Y": ["101", "101", "010", "010", "010"], "Z": ["111", "001", "010", "100", "111"],
     "-": ["000", "000", "111", "000", "000"], " ": ["000", "000", "000", "000", "000"],
     "!": ["010", "010", "010", "000", "010"], ".": ["000", "000", "000", "000", "010"],
+    "0": ["111", "101", "101", "101", "111"], "1": ["010", "110", "010", "010", "111"],
+    "2": ["110", "001", "010", "100", "111"], "3": ["110", "001", "010", "001", "110"],
+    "4": ["101", "101", "111", "001", "001"], "5": ["111", "100", "110", "001", "110"],
 }
 
 BG = (24, 26, 40)
@@ -290,6 +294,219 @@ def frame(cycle, t):
     return img
 
 
+# --- sessions.gif: what a restart keeps, and how it comes back ---
+#
+# On disk, left: the agent's own session files (Claude Code keeps them, the
+# bot only knows their IDs). Right: the bot's notes - the channel note (which
+# agent, which session) and, only across a restart, the request it stopped.
+
+CARD = [
+    "KKKKKKKK",
+    "KCCCCCCK",
+    "KWWWWWWK",
+    "KWDDDDWK",
+    "KWWWWWWK",
+    "KKKKKKKK",
+]
+NOTE = [
+    "KKKKKKKKK",
+    "KWWWWWWWK",
+    "KWCCWDDWK",
+    "KWCCWWWWK",
+    "KWWWWWWWK",
+    "KWDDDDDWK",
+    "KWWWWWWWK",
+    "KKKKKKKKK",
+]
+ENVELOPE = [
+    "KKKKKKKKK",
+    "KWKWWWKWK",
+    "KWWKWKWWK",
+    "KWWWKWWWK",
+    "KWWWWWWWK",
+    "KKKKKKKKK",
+]
+SESSION_COLORS = [(217, 119, 87), (120, 220, 160), (88, 140, 240)]
+PAPER = (236, 238, 246)
+REQUEST = (120, 140, 255)
+RESUME = (255, 170, 90)
+
+S_PIGEON_AT = (14, 41)
+S_CONSOLE = (14, 62, 48, 78)
+S_ROBOT = (100, 44)
+DISK = (156, 23, 232, 70)
+DIVIDER = 196
+SLOT_Y = [29, 42, 55]
+SLOT_X = 168
+NOTE_AT = (210, 29)
+ENVELOPE_AT = (210, 52)
+TO_AGENT = path([(48, 68), (78, 68), (78, 55), (100, 55)])
+TO_SESSION = [path([(116, 55), (146, 55), (146, y + 3), (SLOT_X, y + 3)]) for y in SLOT_Y]
+TO_NOTES = path([(48, 74), (62, 74), (62, 92), (214, 92), (214, 71)])
+
+
+def card(img, x0, y0, color, glow=False):
+    pal = {"K": PAL["K"], "C": color, "W": PAPER, "D": (150, 156, 178)}
+    if glow:
+        rect(img, x0 - 1, y0 - 1, x0 + 8, y0 + 6, LIVE)
+    sprite(img, CARD, pal, x0, y0)
+
+
+def disk(img, using, note_color, envelope, note_glow):
+    x0, y0, x1, y1 = DISK
+    rect(img, x0, y0, x1, y1, PAL["K"])
+    rect(img, x0 + 1, y0 + 1, x1 - 1, y1 - 1, (70, 76, 100))
+    rect(img, x0 + 3, y0 + 3, DIVIDER - 2, y1 - 3, (54, 58, 80))
+    rect(img, DIVIDER + 2, y0 + 3, x1 - 3, y1 - 3, (54, 58, 80))
+    for i, y in enumerate(SLOT_Y):
+        card(img, SLOT_X, y, SESSION_COLORS[i], glow=(i == using))
+    nx, ny = NOTE_AT
+    if note_glow:
+        rect(img, nx - 1, ny - 1, nx + 9, ny + 8, LIVE)
+    sprite(img, NOTE, {"K": PAL["K"], "W": PAPER, "C": note_color, "D": (150, 156, 178)}, nx, ny)
+    if envelope:
+        ex, ey = ENVELOPE_AT
+        sprite(img, ENVELOPE, {"K": PAL["K"], "W": RESUME}, ex, ey)
+    for label, cx in [("SESSIONS", (x0 + DIVIDER) // 2), ("NOTES", (DIVIDER + x1) // 2)]:
+        text(img, label, cx - text_width(label) // 2, y0 - 8, TEXT)
+
+
+def agent_robot(img, color, working, asleep):
+    name, pal = AGENTS[0]
+    p = dict(pal)
+    p["A"] = color                                       # the session it runs
+    rows = list(ROBOT)
+    if asleep:
+        p = {k: tuple(int(c * 0.55 + 20) for c in v) for k, v in p.items()}
+        rows = [r.replace("E", "S").replace("M", "S") for r in rows]
+    elif working:
+        if working % 4 == 0:
+            rows[5] = rows[5].replace("E", "S")
+        p["M"] = LIVE
+    x, y = S_ROBOT
+    sprite(img, rows, p, x, y)
+    if working and not asleep:
+        round_rect(img, x + 13, y - 6, x + 25, y + 1, PAPER)
+        put(img, x + 14, y + 2, PAPER)
+        for d in range(1 + working // 4 % 3):
+            rect(img, x + 16 + d * 3, y - 3, x + 16 + d * 3, y - 2, (60, 64, 86))
+    if asleep:
+        text(img, "Z", x + 14, y - 2, DIM)
+    text(img, name, x + 8 - text_width(name) // 2, y + 22, TEXT if not asleep else DIM)
+
+
+def dim(img, x0, y0, x1, y1):
+    for y in range(max(y0, 0), min(y1 + 1, img.height)):
+        for x in range(max(x0, 0), min(x1 + 1, img.width)):
+            r, g, b = img.getpixel((x, y))
+            img.putpixel((x, y), (int(r * 0.3 + BG[0] * 0.7), int(g * 0.3 + BG[1] * 0.7), int(b * 0.3 + BG[2] * 0.7)))
+
+
+STEPS = [
+    "1 WORKING IN A SESSION",
+    "2 STOP - NOTE THE REQUEST",
+    "3 START - READ THE NOTES",
+    "4 RESUME THE SAME SESSION",
+    "5 !MODEL - SWITCH SESSION",
+    "5 !MODEL - SWITCH SESSION",
+]
+
+
+def sessions_frame(t):
+    """t: 0..1 through the story, six steps."""
+    img = Image.new("RGB", (W, H), BG)
+    for x, y in [(30, 4), (84, 12), (130, 30), (118, 100), (236, 98), (6, 96)]:
+        put(img, x, y, (52, 56, 80))
+    phase = t * len(STEPS)
+    stepn = int(phase)
+    u = phase - stepn
+    using = 0
+    note_color = SESSION_COLORS[0]
+    lean, working, asleep, envelope, note_glow, off = 0, 0, False, False, False, False
+
+    for p in [TO_AGENT, TO_NOTES] + TO_SESSION:
+        for i, (x, y) in enumerate(p):
+            if i % 2 == 0:
+                put(img, x, y, CABLE)
+    if stepn == 0:                                   # your message; the agent works in its session
+        if u < 0.4:
+            packet(img, TO_AGENT, u / 0.4, REQUEST)
+        else:
+            working = int(u * 12) + 1
+            packet(img, TO_SESSION[0], (u - 0.4) / 0.6 * 2 % 1, SESSION_COLORS[0])
+    elif stepn == 1:                                 # shutdown: stop the run, note the request
+        asleep = u > 0.25
+        if u < 0.25:
+            working = int(u * 12) + 1
+        elif u < 0.6:
+            packet(img, TO_NOTES, (u - 0.25) / 0.35, RESUME)
+        envelope = u >= 0.6
+        off = u >= 0.6
+    elif stepn == 2:                                 # start: read the request and the channel note
+        asleep = True
+        envelope = u < 0.5
+        note_glow = u >= 0.5
+        if u < 0.5:
+            packet(img, list(reversed(TO_NOTES)), u / 0.5, RESUME)
+        else:
+            packet(img, list(reversed(TO_NOTES)), (u - 0.5) / 0.5, SESSION_COLORS[0])
+    elif stepn == 3:                                 # the same session ID, with a resume note
+        if u < 0.4:
+            asleep = True
+            packet(img, TO_AGENT, u / 0.4, RESUME)
+        elif u < 0.7:
+            packet(img, list(reversed(TO_SESSION[0])), (u - 0.4) / 0.3, SESSION_COLORS[0])
+        else:
+            working = int(u * 12) + 1
+    else:                                            # !model: the note points to another session
+        lean = 2
+        if stepn == 4:
+            if u < 0.5:
+                packet(img, TO_NOTES, u / 0.5, SESSION_COLORS[2])
+            else:
+                note_color = SESSION_COLORS[2]
+                note_glow = True
+                packet(img, list(reversed(TO_SESSION[2])), (u - 0.5) / 0.5, SESSION_COLORS[2])
+            using = 2 if u > 0.9 else 0
+        else:
+            using = 2
+            note_color = SESSION_COLORS[2]
+            working = int(u * 12) + 1
+
+    disk(img, using, note_color, envelope, note_glow)
+    agent_robot(img, SESSION_COLORS[using], working, asleep)
+    x0, y0, x1, y1 = S_CONSOLE
+    rect(img, x0, y0, x1, y1, (60, 64, 86))
+    rect(img, x0, y0, x1, y0, (96, 102, 130))
+    base = x0 + 28
+    sx = base + lean
+    rect(img, base - 2, y0 - 1, base + 2, y0 - 1, (40, 42, 58))
+    put(img, base, y0 - 2, (180, 186, 206))
+    put(img, base + (lean > 0), y0 - 3, (180, 186, 206))
+    put(img, sx, y0 - 4, (180, 186, 206))
+    rect(img, sx - 1, y0 - 6, sx + 1, y0 - 5, (237, 106, 94))
+    put(img, x0 + 5, y0 + 4, (98, 200, 120))
+    put(img, x0 + 8, y0 + 4, (245, 196, 82))
+    put(img, x0 + 11, y0 + 4, (237, 106, 94))
+    label = "PIGEON-CLAW"
+    text(img, label, (x0 + x1) // 2 - text_width(label) // 2, y1 + 4, TEXT)
+    sprite(img, PIGEON, PAL, S_PIGEON_AT[0], S_PIGEON_AT[1])
+
+    if off:
+        # everything stops but what is on disk
+        dim(img, 0, 12, DISK[0] - 2, H - 1)
+        dim(img, DISK[0] - 1, DISK[3] + 1, W - 1, H - 1)
+        if int(u * 8) % 2 == 0:
+            cx, cy = 70, 36
+            for x, y in [(-3, -1), (-3, 0), (-3, 1), (3, -1), (3, 0), (3, 1), (-2, 2), (2, 2), (-1, 3), (0, 3), (1, 3), (-2, -2), (2, -2)]:
+                put(img, cx + x, cy + y, LIVE)
+            rect(img, cx, cy - 4, cx, cy, LIVE)
+
+    caption = STEPS[stepn]
+    text(img, caption, W // 2 - text_width(caption) // 2, 2, LIVE if stepn in (1, 2) else TEXT)
+    return img
+
+
 def scale(img, n):
     return img.resize((img.width * n, img.height * n), Image.NEAREST)
 
@@ -301,6 +518,9 @@ if __name__ == "__main__":
         for i in range(per):
             frames.append(scale(frame(cycle, i / per), 4))
     frames[0].save(f"{OUT}/flow.gif", save_all=True, append_images=frames[1:], duration=90, loop=0, optimize=True)
+
+    story = [scale(sessions_frame(i / 96), 4) for i in range(96)]
+    story[0].save(f"{OUT}/sessions.gif", save_all=True, append_images=story[1:], duration=110, loop=0, optimize=True)
 
     logo = Image.new("RGBA", (28, 27), (0, 0, 0, 0))
     sprite(logo, PIGEON, PAL, 2, 3)

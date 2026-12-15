@@ -24,6 +24,12 @@
 
 Write in a Discord channel. The pigeon on your Mac hands it to the agent you picked — Claude Code, Codex or Antigravity — which does the work there, and the answer comes back to the channel. Each channel has its own agent, model and session; switch between them from one menu.
 
+<p align="center">
+  <img src="assets/sessions.gif" width="720" alt="The agent works in its session on disk; on a restart pigeon-claw notes the stopped request, reads its notes on start, resumes the same session ID, and !model points the channel to another session" />
+</p>
+
+Nothing lives only in the bot. The agent keeps its own session files; pigeon-claw keeps a note per channel (which agent, which session ID) and, when it stops, a note of the request that was running. On start it reads both and resumes that same session ID with the request, telling the agent to check how far it got and finish the rest — or, if the answer was already there, just posts it. `!model` points the channel's note to another session.
+
 ## Install
 
 ```bash
