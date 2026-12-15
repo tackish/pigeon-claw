@@ -574,6 +574,9 @@ func (r *Router) runAgent(
 	runDir := sessionDir(sa, sess, native, resume)
 	req.Dir = runDir
 	req.SessionID = native.ID
+	if !resume {
+		req.Name = native.Name
+	}
 	req.KeepPrompt = native.Attached
 	req.Message = content
 	if !r.picked(sess) {

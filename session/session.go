@@ -48,6 +48,9 @@ type Native struct {
 	// Dir is the folder the session last ran in ("" = not known). If it
 	// ever runs somewhere else, the agent is told before that turn.
 	Dir string `json:"dir,omitempty"`
+	// Name is the name the user gave a session not started yet; the agent
+	// gets it with the first turn.
+	Name string `json:"name,omitempty"`
 }
 
 // Entry is one line of the channel's conversation log.
@@ -425,6 +428,9 @@ func (sess *Session) SetNativeSession(agent, id string, synced int) {
 		if old.ID == id || old.ID == "" {
 			n.Start = old.Start
 		}
+		if id == "" {
+			n.Name = old.Name // not started yet: still to be named
+		}
 	}
 	sess.Sessions[agent] = n
 	sess.mu.Unlock()
@@ -481,11 +487,16 @@ func (sess *Session) SetSessionDir(agent, dir string) {
 // StartOver gives agent a new session from its next message on, without
 // what was said before. Other agents' sessions in the channel stay.
 func (sess *Session) StartOver(agent string) {
+	sess.StartOverNamed(agent, "")
+}
+
+// StartOverNamed is StartOver for a new session the user named.
+func (sess *Session) StartOverNamed(agent, name string) {
 	sess.mu.Lock()
 	if sess.Sessions == nil {
 		sess.Sessions = map[string]*Native{}
 	}
-	sess.Sessions[agent] = &Native{Synced: sess.Seq, Start: sess.Seq}
+	sess.Sessions[agent] = &Native{Synced: sess.Seq, Start: sess.Seq, Name: name}
 	sess.mu.Unlock()
 	sess.save()
 }
@@ -495,7 +506,7 @@ func (sess *Session) StartOver(agent string) {
 func (sess *Session) LoseNativeSession(agent string) {
 	sess.mu.Lock()
 	if n := sess.Sessions[agent]; n != nil {
-		sess.Sessions[agent] = &Native{Synced: n.Synced, Start: n.Start}
+		sess.Sessions[agent] = &Native{Synced: n.Synced, Start: n.Start, Name: n.Name}
 	}
 	sess.mu.Unlock()
 	sess.save()

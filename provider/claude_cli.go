@@ -180,6 +180,9 @@ func (c *ClaudeCLI) SendWithSession(ctx context.Context, req SessionRequest) (*R
 		args = append(args, "--resume", sessionID)
 	} else {
 		args = append(args, "--session-id", sessionID)
+		if req.Name != "" {
+			args = append(args, "--name", req.Name)
+		}
 	}
 	// Passed on every turn, not just the first. The CLI snapshots the
 	// first one and reuses it, but drops the snapshot when it compacts the

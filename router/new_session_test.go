@@ -91,3 +91,29 @@ func TestNewSessionIsOnlyForThatAgent(t *testing.T) {
 		t.Fatalf("handoff = %+v, %v", res, err)
 	}
 }
+
+// A named new session takes its name to the agent with its first turn, and
+// not again once it exists.
+func TestNewNamedSessionNamesOnlyTheFirstTurn(t *testing.T) {
+	claude := newFakeAgent("claude-cli")
+	r, store := newTestRouter(t, claude)
+	dir := t.TempDir()
+	if err := r.NewNamedSession("ch", "claude-cli", dir, "아이폰 버그 고치기"); err != nil {
+		t.Fatal(err)
+	}
+	// Saved, so a restart before the first message keeps the name.
+	if n, _ := store.GetOrCreate("ch").NativeSession("claude-cli"); n.Name != "아이폰 버그 고치기" {
+		t.Fatalf("name not kept: %+v", n)
+	}
+	handle(r, "ch", "first")
+	if req := claude.last(); req.SessionID != "" || req.Name != "아이폰 버그 고치기" || req.Dir != dir {
+		t.Fatalf("first turn: %+v", req)
+	}
+	handle(r, "ch", "second")
+	if req := claude.last(); req.SessionID == "" || req.Name != "" {
+		t.Fatalf("second turn resumed %q with name %q", req.SessionID, req.Name)
+	}
+	if n, _ := store.GetOrCreate("ch").NativeSession("claude-cli"); n.Name != "" {
+		t.Fatalf("the name stays after the session started: %+v", n)
+	}
+}

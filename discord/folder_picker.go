@@ -25,8 +25,10 @@ const (
 	// browseValue is the session menu's "choose a folder" entry.
 	browseValue = "__browse__"
 	// newInDirPrefix marks a queued pick of a new session in a folder:
-	// internalSession + agent + " " + newInDirPrefix + path.
+	// internalSession + agent + " " + newInDirPrefix + path, then
+	// optionally nameSep + the session's name.
 	newInDirPrefix = "\x00dir:"
+	nameSep        = "\x00"
 
 	folderSelectID = "folder:nav"
 	recentSelectID = "folder:recent"
@@ -35,8 +37,9 @@ const (
 	folderBackID   = "folder:back"
 	folderPrevID   = "folder:prev"
 	folderNextID   = "folder:next"
-	// The path modal carries the picker message's ID after the prefix.
+	// Modals carry the picker message's ID after the prefix.
 	folderPathModal = "foldermodal:path:"
+	folderNameModal = "foldermodal:name:"
 	folderInputID   = "folder:input"
 
 	// maxSubfolders leaves room for "⬆ 상위 폴더" in a 25-option menu.
@@ -320,14 +323,24 @@ func (h *Handler) handleFolderPicker(s *discordgo.Session, i *discordgo.Interact
 		fb.page = min(max(fb.page, 0), max((len(subfolders(fb.dir))-1)/maxSubfolders, 0))
 		h.showFolder(s, i, fb)
 	case folderStartID:
-		h.folders.drop(i.Message.ID)
-		if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-			Type: discordgo.InteractionResponseDeferredMessageUpdate,
-		}); err != nil {
-			slog.Warn("interaction ack failed", "error", err)
+		if !namesSessions(fb.agent) {
+			h.startInFolder(s, i, fb, "")
+			return true
 		}
-		h.queueSessionPick(s, i.ChannelID, fb.agent, newInDirPrefix+fb.dir)
-		h.redrawPicker(s, i)
+		// Name it first; left empty, the agent names it as usual.
+		if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+			Type: discordgo.InteractionResponseModal,
+			Data: &discordgo.InteractionResponseData{
+				CustomID: folderNameModal + i.Message.ID,
+				Title:    truncate("새 "+agentLabel(fb.agent)+" 세션", 45),
+				Components: []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
+					discordgo.TextInput{CustomID: folderInputID, Label: "세션 이름 (비워 두면 이름 없이 시작)", Style: discordgo.TextInputShort,
+						Placeholder: "예: 아이폰 버그 고치기", Required: false, MaxLength: 100},
+				}}},
+			},
+		}); err != nil {
+			slog.Warn("failed to ask for the session name", "error", err)
+		}
 	case folderPathID:
 		if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 			Type: discordgo.InteractionResponseModal,
@@ -356,12 +369,38 @@ func (h *Handler) handleFolderPicker(s *discordgo.Session, i *discordgo.Interact
 	return true
 }
 
-// handleFolderModal takes a typed path.
+// namesSessions reports whether agent takes a name for a new session.
+func namesSessions(agent string) bool {
+	return agent == "claude-cli" || agent == "codex-cli"
+}
+
+// startInFolder queues a new session of fb's agent in fb's folder and puts
+// the !model picker back.
+func (h *Handler) startInFolder(s *discordgo.Session, i *discordgo.InteractionCreate, fb folderBrowse, name string) {
+	h.folders.drop(i.Message.ID)
+	if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseDeferredMessageUpdate,
+	}); err != nil {
+		slog.Warn("interaction ack failed", "error", err)
+	}
+	value := newInDirPrefix + fb.dir
+	if name = strings.Join(strings.Fields(name), " "); name != "" {
+		value += nameSep + name
+	}
+	h.queueSessionPick(s, i.ChannelID, fb.agent, value)
+	h.redrawPicker(s, i)
+}
+
+// handleFolderModal takes a typed path, or the new session's name.
 func (h *Handler) handleFolderModal(s *discordgo.Session, i *discordgo.InteractionCreate) bool {
 	data := i.ModalSubmitData()
 	msgID, ok := strings.CutPrefix(data.CustomID, folderPathModal)
+	naming := false
 	if !ok {
-		return false
+		if msgID, ok = strings.CutPrefix(data.CustomID, folderNameModal); !ok {
+			return false
+		}
+		naming = true
 	}
 	fb, ok := h.folders.get(msgID)
 	if !ok || i.Message == nil {
@@ -369,6 +408,10 @@ func (h *Handler) handleFolderModal(s *discordgo.Session, i *discordgo.Interacti
 		return true
 	}
 	text := strings.TrimSpace(modalValue(data.Components, folderInputID))
+	if naming {
+		h.startInFolder(s, i, fb, text)
+		return true
+	}
 	dir, problem := resolveFolderInput(fb.dir, text)
 	if problem != "" {
 		h.respondToComponent(s, i, problem)

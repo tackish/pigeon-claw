@@ -94,6 +94,17 @@ func TestModelMenuEndsWithTheAgentsSessions(t *testing.T) {
 	if got := h.router.SessionDir("ch", "codex-cli"); got != dir {
 		t.Fatalf("works in %q, want %q", got, dir)
 	}
+	// Named in the picker: the name waits for the session's first turn.
+	text := h.applySession("ch", "codex-cli", newInDirPrefix+dir+nameSep+"버그 고치기")
+	if !strings.Contains(text, "**버그 고치기**") {
+		t.Fatal(text)
+	}
+	if n, _ := h.router.GetSessions().GetOrCreate("ch").NativeSession("codex-cli"); n.Name != "버그 고치기" {
+		t.Fatalf("name = %q", n.Name)
+	}
+	if got := h.router.SessionDir("ch", "codex-cli"); got != dir {
+		t.Fatalf("named session works in %q, want %q", got, dir)
+	}
 	if o := sessionRow(t, h).Options; o[0].Value != browseValue {
 		t.Fatalf("options = %+v", o[0])
 	}

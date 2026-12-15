@@ -36,6 +36,12 @@ func inSessionsRoot(dir string) bool {
 // NewSession points the channel at agent on a new session working in dir,
 // which is made if missing. The other agents' sessions in the channel stay.
 func (r *Router) NewSession(channelID, agent, dir string) error {
+	return r.NewNamedSession(channelID, agent, dir, "")
+}
+
+// NewNamedSession is NewSession with the name the session goes by in the
+// agent's own session list ("" leaves it to the agent).
+func (r *Router) NewNamedSession(channelID, agent, dir, name string) error {
 	known := false
 	for _, p := range r.providers {
 		if _, ok := p.(provider.SessionAware); ok && p.Name() == agent {
@@ -50,7 +56,7 @@ func (r *Router) NewSession(channelID, agent, dir string) error {
 	}
 	sess := r.sessions.GetOrCreate(channelID)
 	sess.SetAgentModel(agent, "", false)
-	sess.StartOver(agent)
+	sess.StartOverNamed(agent, name)
 	sess.SetLastDir(dir)
 	return nil
 }

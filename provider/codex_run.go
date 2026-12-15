@@ -126,6 +126,12 @@ func (c *CodexCLI) sendViaServer(ctx context.Context, req SessionRequest) (*Resp
 	if started.Thread.ID == "" {
 		return nil, fmt.Errorf("codex app server: no thread in reply")
 	}
+	if req.SessionID == "" && req.Name != "" {
+		// The name the Codex app and its session list show.
+		if _, err := srv.call(ctx, "thread/name/set", map[string]any{"threadId": started.Thread.ID, "name": req.Name}); err != nil {
+			slog.Warn("could not name the codex session", "thread", started.Thread.ID, "error", err)
+		}
+	}
 
 	r := &codexRun{
 		srv:      srv,

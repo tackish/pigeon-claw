@@ -168,14 +168,18 @@ func (h *Handler) runSessionPick(s *discordgo.Session, m *discordgo.MessageCreat
 // returns what to tell the user.
 func (h *Handler) applySession(channelID, agent, value string) string {
 	if folder, picked := strings.CutPrefix(value, newInDirPrefix); value == newSessionValue || picked {
-		dir := h.router.SessionDir(channelID, agent)
+		dir, name := h.router.SessionDir(channelID, agent), ""
 		if picked {
-			dir = folder
+			dir, name, _ = strings.Cut(folder, nameSep)
 		}
-		if err := h.router.NewSession(channelID, agent, dir); err != nil {
+		if err := h.router.NewNamedSession(channelID, agent, dir, name); err != nil {
 			return "⚠️ 새 세션을 만들지 못했습니다: " + err.Error()
 		}
-		return fmt.Sprintf("🆕 이 채널 → 새 **%s** 세션 · 📁 `%s`. 다음 메시지부터 새 대화입니다.", agentLabel(agent), shortPath(dir))
+		named := ""
+		if name != "" {
+			named = " **" + name + "**"
+		}
+		return fmt.Sprintf("🆕 이 채널 → 새 **%s** 세션%s · 📁 `%s`. 다음 메시지부터 새 대화입니다.", agentLabel(agent), named, shortPath(dir))
 	}
 
 	var info provider.SessionInfo

@@ -124,6 +124,9 @@ type SessionRequest struct {
 	Images       []ContentPart
 	// SessionID resumes that native session; empty starts a new one.
 	SessionID string
+	// Name is a new session's name, as the agent's own session list shows
+	// it ("" leaves it to the agent). Not every agent can take one.
+	Name string
 	// Model for this turn; empty means the provider's configured model.
 	// Chosen per channel, so it is passed per call rather than set on
 	// the shared provider.
