@@ -34,8 +34,10 @@ func runServe() {
 	slog.Info("starting pigeon-claw",
 		"allowed_channels", cfg.AllowedChannels,
 		"mention_channels", cfg.MentionChannels,
-		"provider_priority", cfg.ProviderPriority,
 	)
+	if unused := config.UnusedKeys(config.Path()); len(unused) > 0 {
+		slog.Warn("config keys no longer used (safe to delete)", "keys", unused)
+	}
 
 	b, err := bot.New(cfg)
 	if err != nil {

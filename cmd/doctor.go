@@ -2,13 +2,13 @@ package cmd
 
 import (
 	"fmt"
-	"github.com/tackish/pigeon-claw/provider"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
+
+	"github.com/tackish/pigeon-claw/config"
+	"github.com/tackish/pigeon-claw/provider"
 )
 
 func runDoctor() {
@@ -28,13 +28,9 @@ func runDoctor() {
 		data, _ := os.ReadFile(configPath)
 		lines := strings.Split(string(data), "\n")
 		hasToken := false
-		hasPriority := false
 		for _, l := range lines {
 			if strings.HasPrefix(l, "DISCORD_TOKEN=") && len(l) > 15 {
 				hasToken = true
-			}
-			if strings.HasPrefix(l, "PROVIDER_PRIORITY=") {
-				hasPriority = true
 			}
 		}
 		if hasToken {
@@ -44,11 +40,9 @@ func runDoctor() {
 			fmt.Println("  ✗ DISCORD_TOKEN is missing or empty")
 			failed++
 		}
-		if hasPriority {
-			fmt.Println("  ✓ PROVIDER_PRIORITY is set")
-			passed++
-		} else {
-			fmt.Println("  ⚠ PROVIDER_PRIORITY not set (using default)")
+		if unused := config.UnusedKeys(configPath); len(unused) > 0 {
+			fmt.Printf("  ⚠ No longer used, safe to delete: %s\n", strings.Join(unused, ", "))
+			fmt.Println("    (agent, model and channels are picked in Discord: !model, !channel)")
 		}
 	} else {
 		fmt.Println("  ✗ Config not found. Run: pigeon-claw init")
@@ -84,32 +78,17 @@ func runDoctor() {
 	}
 	fmt.Println()
 
-	// 4. Claude CLI
-	fmt.Println("[Claude CLI]")
-	claudePath := findClaude()
-	if claudePath != "" {
-		fmt.Printf("  ✓ Binary: %s\n", claudePath)
-		passed++
-		out, err := exec.Command(claudePath, "--version").CombinedOutput()
-		if err == nil {
-			fmt.Printf("  ✓ Version: %s\n", strings.TrimSpace(string(out)))
-		}
-	} else {
-		fmt.Println("  ✗ Not installed. Run: npm install -g @anthropic-ai/claude-code")
-		failed++
-	}
-	fmt.Println()
-
-	// Other agent CLIs — optional; shown so it is clear which ones the
-	// model picker will offer (AGENTS=auto lists the installed ones).
-	fmt.Println("[Other agents]")
+	// 4. Agent CLIs — at least one; the first installed is the default.
+	fmt.Println("[Agents]")
+	found := 0
 	for _, a := range []struct{ name, bin, install string }{
+		{"Claude Code", findClaude(), "npm install -g @anthropic-ai/claude-code"},
 		{"Codex", provider.FindCodexBin(), "npm install -g @openai/codex"},
 		{"Antigravity CLI", provider.FindAntigravityBin(), "brew install --cask antigravity-cli"},
 	} {
 		path, err := exec.LookPath(a.bin)
-		if err != nil {
-			fmt.Printf("  - %s: not installed (optional: %s)\n", a.name, a.install)
+		if a.bin == "" || err != nil {
+			fmt.Printf("  - %s: not installed (%s)\n", a.name, a.install)
 			continue
 		}
 		version := ""
@@ -117,26 +96,13 @@ func runDoctor() {
 			version = " " + strings.TrimSpace(string(out))
 		}
 		fmt.Printf("  ✓ %s: %s%s\n", a.name, path, version)
+		found++
 	}
-	fmt.Println()
-
-	// 5. Ollama
-	fmt.Println("[Ollama]")
-	client := &http.Client{Timeout: 3 * time.Second}
-	resp, err := client.Get("http://localhost:11434/api/tags")
-	if err == nil {
-		resp.Body.Close()
-		fmt.Println("  ✓ Ollama is running (localhost:11434)")
+	if found > 0 {
 		passed++
-		out, _ := exec.Command("ollama", "ps").CombinedOutput()
-		if len(strings.TrimSpace(string(out))) > 0 {
-			fmt.Printf("  ✓ Loaded models:\n")
-			for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-				fmt.Printf("    %s\n", line)
-			}
-		}
 	} else {
-		fmt.Println("  - Ollama not running (optional)")
+		fmt.Println("  ✗ No agent CLI installed — install one and sign in")
+		failed++
 	}
 	fmt.Println()
 

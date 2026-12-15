@@ -133,3 +133,31 @@ func splitList(s string) []string {
 	}
 	return out
 }
+
+// Keys are the settings the config file can hold. Anything else in it is
+// left over from an older pigeon-claw and ignored.
+var Keys = []string{"DISCORD_TOKEN", "LOG_LEVEL", allowedKey, mentionKey, UsageWarningsKey, LanguageKey}
+
+// UnusedKeys lists the keys set in the config file at path that pigeon-claw
+// no longer reads.
+func UnusedKeys(path string) []string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	known := map[string]bool{}
+	for _, k := range Keys {
+		known[k] = true
+	}
+	var out []string
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if key, _, ok := strings.Cut(line, "="); ok && !known[strings.TrimSpace(key)] {
+			out = append(out, strings.TrimSpace(key))
+		}
+	}
+	return out
+}

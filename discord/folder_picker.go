@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/tackish/pigeon-claw/i18n"
 )
 
 // The folder picker: a new session starts in the folder it is about —
@@ -154,9 +155,6 @@ func (h *Handler) recentFolders() []string {
 	}
 	latest := map[string]time.Time{}
 	for _, p := range h.router.GetProviders() {
-		if !isAgent(p) {
-			continue
-		}
 		for _, info := range h.agentSessions(p.Name(), 60) {
 			if info.Cwd == "" {
 				continue
@@ -217,7 +215,7 @@ func pathCrumbs(dir string) []crumb {
 // what to do with it.
 func folderPicker(fb folderBrowse) (string, []discordgo.MessageComponent) {
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "새 **%s** 세션 — 폴더 고르기\n", agentLabel(fb.agent))
+	sb.WriteString(i18n.F("New **%s** session — pick a folder", agentLabel(fb.agent)) + "\n")
 	crumbs := pathCrumbs(fb.dir)
 	names := make([]string, len(crumbs))
 	for idx, c := range crumbs {
@@ -232,10 +230,10 @@ func folderPicker(fb folderBrowse) (string, []discordgo.MessageComponent) {
 	pages := (len(subs) + maxSubfolders - 1) / maxSubfolders
 	page := min(max(fb.page, 0), max(pages-1, 0))
 	shown := subs[min(page*maxSubfolders, len(subs)):min((page+1)*maxSubfolders, len(subs))]
-	sb.WriteString("\n-# 위 경로를 눌러 올라가고, 하위 폴더를 열어 들어갑니다. 원하는 폴더가 열리면 ✅.")
+	sb.WriteString("\n-# " + i18n.T("Press the path above to go up, open a subfolder to go in. ✅ once the folder you want is open."))
 	if pages > 1 {
-		fmt.Fprintf(&sb, "\n-# 하위 폴더 %d개 중 %d–%d (이름순) — ◀ ▶ 로 넘겨 보세요.",
-			len(subs), page*maxSubfolders+1, page*maxSubfolders+len(shown))
+		sb.WriteString("\n-# " + i18n.F("Subfolders %[2]d–%[3]d of %[1]d (by name) — page with ◀ ▶.",
+			len(subs), page*maxSubfolders+1, page*maxSubfolders+len(shown)))
 	}
 
 	var rows []discordgo.MessageComponent
@@ -267,7 +265,7 @@ func folderPicker(fb folderBrowse) (string, []discordgo.MessageComponent) {
 	}
 	if len(nav) > 0 {
 		rows = append(rows, discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-			discordgo.SelectMenu{CustomID: folderSelectID, Placeholder: fmt.Sprintf("📁 하위 폴더 열기 (%d개)", len(subs)), Options: nav},
+			discordgo.SelectMenu{CustomID: folderSelectID, Placeholder: i18n.F("📁 Open a subfolder (%d)", len(subs)), Options: nav},
 		}})
 	}
 	var recent []discordgo.SelectMenuOption
@@ -282,19 +280,19 @@ func folderPicker(fb folderBrowse) (string, []discordgo.MessageComponent) {
 	}
 	if len(recent) > 0 {
 		rows = append(rows, discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-			discordgo.SelectMenu{CustomID: recentSelectID, Placeholder: "🕘 최근 작업 폴더로 바로 가기", Options: recent},
+			discordgo.SelectMenu{CustomID: recentSelectID, Placeholder: i18n.T("🕘 Go to a recent work folder"), Options: recent},
 		}})
 	}
 	rows = append(rows, discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-		discordgo.Button{Label: truncate("\""+crumbs[len(crumbs)-1].label+"\"에서 시작", 80), Style: discordgo.SuccessButton, CustomID: folderStartID, Emoji: &discordgo.ComponentEmoji{Name: "✅"}},
-		discordgo.Button{Label: "경로 입력", Style: discordgo.SecondaryButton, CustomID: folderPathID, Emoji: &discordgo.ComponentEmoji{Name: "✏️"}},
-		discordgo.Button{Label: "돌아가기", Style: discordgo.SecondaryButton, CustomID: folderBackID},
+		discordgo.Button{Label: truncate(i18n.F("Start in \"%s\"", crumbs[len(crumbs)-1].label), 80), Style: discordgo.SuccessButton, CustomID: folderStartID, Emoji: &discordgo.ComponentEmoji{Name: "✅"}},
+		discordgo.Button{Label: i18n.T("Type a path"), Style: discordgo.SecondaryButton, CustomID: folderPathID, Emoji: &discordgo.ComponentEmoji{Name: "✏️"}},
+		discordgo.Button{Label: i18n.T("Back"), Style: discordgo.SecondaryButton, CustomID: folderBackID},
 	}})
 	if pages > 1 {
 		buttons := rows[len(rows)-1].(discordgo.ActionsRow)
 		buttons.Components = append(buttons.Components,
-			discordgo.Button{Label: "이전", Style: discordgo.SecondaryButton, CustomID: folderPrevID, Emoji: &discordgo.ComponentEmoji{Name: "◀️"}, Disabled: page == 0},
-			discordgo.Button{Label: "다음", Style: discordgo.SecondaryButton, CustomID: folderNextID, Emoji: &discordgo.ComponentEmoji{Name: "▶️"}, Disabled: page == pages-1},
+			discordgo.Button{Label: i18n.T("Previous"), Style: discordgo.SecondaryButton, CustomID: folderPrevID, Emoji: &discordgo.ComponentEmoji{Name: "◀️"}, Disabled: page == 0},
+			discordgo.Button{Label: i18n.T("Next"), Style: discordgo.SecondaryButton, CustomID: folderNextID, Emoji: &discordgo.ComponentEmoji{Name: "▶️"}, Disabled: page == pages-1},
 		)
 		rows[len(rows)-1] = buttons
 	}
@@ -347,7 +345,7 @@ func (h *Handler) handleFolderPicker(s *discordgo.Session, i *discordgo.Interact
 	}
 	fb, ok := h.folders.get(i.Message.ID)
 	if !ok {
-		h.respondToComponent(s, i, "지난 메뉴입니다. `!model`을 다시 여세요.")
+		h.respondToComponent(s, i, i18n.T("That menu is out of date. Open `!model` again."))
 		return true
 	}
 	if idx, ok := strings.CutPrefix(data.CustomID, crumbPrefix); ok {
@@ -395,10 +393,10 @@ func (h *Handler) handleFolderPicker(s *discordgo.Session, i *discordgo.Interact
 			Type: discordgo.InteractionResponseModal,
 			Data: &discordgo.InteractionResponseData{
 				CustomID: folderNameModal + i.Message.ID,
-				Title:    truncate("새 "+agentLabel(fb.agent)+" 세션", 45),
+				Title:    truncate(i18n.F("New %s session", agentLabel(fb.agent)), 45),
 				Components: []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-					discordgo.TextInput{CustomID: folderInputID, Label: "세션 이름 (비워 두면 이름 없이 시작)", Style: discordgo.TextInputShort,
-						Placeholder: "예: 아이폰 버그 고치기", Required: false, MaxLength: 100},
+					discordgo.TextInput{CustomID: folderInputID, Label: i18n.T("Session name (empty: no name)"), Style: discordgo.TextInputShort,
+						Placeholder: i18n.T("e.g. fix the iPhone bug"), Required: false, MaxLength: 100},
 				}}},
 			},
 		}); err != nil {
@@ -409,9 +407,9 @@ func (h *Handler) handleFolderPicker(s *discordgo.Session, i *discordgo.Interact
 			Type: discordgo.InteractionResponseModal,
 			Data: &discordgo.InteractionResponseData{
 				CustomID: folderPathModal + i.Message.ID,
-				Title:    "폴더 경로 입력",
+				Title:    i18n.T("Folder path"),
 				Components: []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-					discordgo.TextInput{CustomID: folderInputID, Label: "경로 (~ 가능)", Style: discordgo.TextInputShort, Value: shortPath(fb.dir), Required: true, MaxLength: 400},
+					discordgo.TextInput{CustomID: folderInputID, Label: i18n.T("Path (~ works)"), Style: discordgo.TextInputShort, Value: shortPath(fb.dir), Required: true, MaxLength: 400},
 				}}},
 			},
 		}); err != nil {
@@ -427,7 +425,7 @@ func (h *Handler) handleFolderPicker(s *discordgo.Session, i *discordgo.Interact
 		}
 		h.redrawPicker(s, i)
 	default:
-		h.respondToComponent(s, i, "알 수 없는 동작입니다.")
+		h.respondToComponent(s, i, i18n.T("Unknown action."))
 	}
 	return true
 }
@@ -467,7 +465,7 @@ func (h *Handler) handleFolderModal(s *discordgo.Session, i *discordgo.Interacti
 	}
 	fb, ok := h.folders.get(msgID)
 	if !ok || i.Message == nil {
-		h.respondToComponent(s, i, "지난 메뉴입니다. `!model`을 다시 여세요.")
+		h.respondToComponent(s, i, i18n.T("That menu is out of date. Open `!model` again."))
 		return true
 	}
 	text := strings.TrimSpace(modalValue(data.Components, folderInputID))
@@ -490,7 +488,7 @@ func (h *Handler) handleFolderModal(s *discordgo.Session, i *discordgo.Interacti
 // anything.
 func resolveFolderInput(base, text string) (dir, problem string) {
 	if text == "" {
-		return "", "비어 있습니다."
+		return "", i18n.T("It is empty.")
 	}
 	home, _ := os.UserHomeDir()
 	switch {
@@ -504,7 +502,7 @@ func resolveFolderInput(base, text string) (dir, problem string) {
 		dir = filepath.Join(base, text)
 	}
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-		return "", "`" + shortPath(dir) + "` 폴더가 없습니다."
+		return "", i18n.F("There is no folder `%s`.", shortPath(dir))
 	}
 	return dir, ""
 }

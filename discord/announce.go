@@ -1,7 +1,6 @@
 package discord
 
 import (
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/tackish/pigeon-claw/config"
+	"github.com/tackish/pigeon-claw/i18n"
 	"github.com/tackish/pigeon-claw/update"
 )
 
@@ -35,10 +35,10 @@ func versionLabel(v string) string {
 // the one it replaced when that differs.
 func startNotice(prev, cur string) string {
 	if prev != "" && prev != cur {
-		return fmt.Sprintf("-# 🕊️ pigeon-claw **%s** 로 시작했습니다 (%s → %s 업데이트)",
+		return "-# " + i18n.F("🕊️ pigeon-claw **%s** started (updated %s → %s)",
 			versionLabel(cur), versionLabel(prev), versionLabel(cur))
 	}
-	return fmt.Sprintf("-# 🕊️ pigeon-claw **%s** 로 시작했습니다", versionLabel(cur))
+	return "-# " + i18n.F("🕊️ pigeon-claw **%s** started", versionLabel(cur))
 }
 
 // announceQuiet is how soon after the last start a start of the same

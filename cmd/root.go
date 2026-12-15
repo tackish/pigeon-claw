@@ -70,36 +70,23 @@ Info:
   pigeon-claw help           Show this help
   pigeon-claw version        Print version
 
-Providers:
-  claude-cli    Claude CLI via Max subscription (no API key, recommended)
-  codex-cli     Codex CLI (codex exec, logged-in codex)
-  antigravity-cli  Antigravity CLI (agy, signed in; Gemini models)
-  claude        Anthropic API (ANTHROPIC_API_KEY)
-  openai        OpenAI API (OPENAI_API_KEY)
-  gemini        Google Gemini API (GEMINI_API_KEY)
-  ollama        Local Ollama (default localhost:11434)
+Agents (every one installed is offered in !model; Claude Code is the default):
+  claude-cli       Claude Code (claude, signed in)
+  codex-cli        Codex (codex, signed in)
+  antigravity-cli  Antigravity CLI (agy, signed in)
 
-Environment (.env file or env vars):
+Config file (~/.pigeon-claw/config):
   DISCORD_TOKEN          Discord bot token (required)
-  PROVIDER_PRIORITY      Priority order (e.g., claude-cli,ollama)
-  ALLOWED_CHANNELS       Channel IDs that respond to all messages
-  MENTION_CHANNELS       Channel IDs that respond only to @mentions
-  SYSTEM_PROMPT_FILE     Custom prompt file (default: ~/.pigeon-claw/prompt.md)
-  SYSTEM_PROMPT          Inline custom prompt (lower priority than file)
-  MAX_SESSION_MESSAGES   Sliding window size (default: 50)
-  REQUEST_TIMEOUT        Optional limit per API provider call (default: none); agent CLIs never time out
-  EXEC_TIMEOUT           Shell command timeout (default: 60s)
-  MAX_TOOL_ITERATIONS    Max tool use loop (default: 10)
-  AGENTS                 Agent CLIs offered for switching: auto, none, or a list (default: auto)
-  CLAUDE_CLI_MODEL       Default claude-cli model
-  CODEX_CLI_MODEL        Default codex-cli model (default: Codex config)
-  ANTIGRAVITY_CLI_MODEL  Default antigravity-cli model (default: the one picked in agy)
-  LOG_LEVEL              debug, info, warn, error (default: info)
+  LOG_LEVEL              debug, info, warn, error (optional, default: info)
+  LANGUAGE               Bot message language, en or ko (written by !language)
+  Channels and usage warnings are written here by !channel and !usage.
+  The system prompt can be replaced with ~/.pigeon-claw/prompt.md.
 
 Discord Commands (full list: !help):
   !model                 Pick this channel's agent, model and session
   !handoff [model]       Hand over to that model with a note from the current agent
   !channels              List the channels the bot answers in
+  !language [en|ko]      Language of the bot's own messages
   !channel add <id>      Answer in another channel too (no restart)
   !status                Agent, sessions, usage, queue
   !reset / !cancel       Start over / cancel the running request (!cancel all: Codex sub-agents too)

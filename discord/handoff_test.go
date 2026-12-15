@@ -24,7 +24,7 @@ func TestAgentForModelName(t *testing.T) {
 }
 
 func TestSetChannelsAppliesLive(t *testing.T) {
-	h := NewHandler(nil, []string{"1"}, nil, "")
+	h := NewHandler(nil, []string{"1"}, nil)
 	if _, _, serves := h.channelPolicy("2"); serves {
 		t.Fatal("channel 2 served before it was added")
 	}

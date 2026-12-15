@@ -15,6 +15,7 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/tackish/pigeon-claw/config"
+	"github.com/tackish/pigeon-claw/i18n"
 )
 
 // A restart used to drop work silently: the running request died with the
@@ -165,18 +166,21 @@ func (h *Handler) holdDuringShutdown(s *discordgo.Session, m *discordgo.MessageC
 
 // resumeNote is what the agent is told in place of a request a restart cut
 // off. Its session holds everything it did up to that point.
-const resumeNotePrefix = "[pigeon-claw] pigeon-claw가 재시작되면서"
+const resumeNotePrefix = "[pigeon-claw] pigeon-claw restarted"
+
+// oldResumeNotePrefix starts the note as older versions wrote it.
+const oldResumeNotePrefix = "[pigeon-claw] pigeon-claw가 재시작되면서" // i18n:keep
 
 func resumeNote(original string) string {
 	// A request cut off a second time already carries the note.
-	if strings.HasPrefix(original, resumeNotePrefix) {
+	if strings.HasPrefix(original, resumeNotePrefix) || strings.HasPrefix(original, oldResumeNotePrefix) {
 		return original
 	}
-	return resumeNotePrefix + " 아래 요청을 처리하던 실행이 중단됐습니다. " +
-		"세션 기록에서 어디까지 했는지 확인하고, 이미 끝난 단계는 반복하지 말고 남은 일을 이어서 끝내 주세요. " +
-		"중단된 백그라운드 작업이나 서브에이전트가 있었다면 결과가 남았는지 확인하고 필요하면 다시 시작하세요. " +
-		"요청이 이미 끝나 있었다면 새 작업을 시작하지 말고, 끝났다는 것과 그 결과만 짧게 다시 알려 주세요.\n\n" +
-		"원래 요청:\n" + original
+	return resumeNotePrefix + " and stopped the run that was working on the request below. " +
+		"Check in the session how far it got; don't repeat steps that are done, and finish the rest. " +
+		"If background jobs or sub-agents were cut off, check whether their results are there and start them again if needed. " +
+		"If the request was already done, start nothing new: just say briefly that it is done and what came of it.\n\n" +
+		"Original request:\n" + original
 }
 
 // ResumeInterrupted picks up what the last shutdown saved, channel by
@@ -219,7 +223,7 @@ func (h *Handler) ResumeInterrupted(s *discordgo.Session) {
 				}
 				if !announced {
 					announced = true
-					s.ChannelMessageSend(ch, "-# 🔁 재시작 전에 하던 요청을 이어서 처리합니다")
+					s.ChannelMessageSend(ch, "-# "+i18n.T("🔁 Picking up the request that was running before the restart"))
 				}
 				content := r.Content
 				if r.Running {
@@ -255,9 +259,9 @@ func (h *Handler) finishedAnswer(r interrupted) (string, []string, bool) {
 // restart: posts the answer unless the bot had already posted it.
 func (h *Handler) deliverFinished(s *discordgo.Session, r interrupted, answer string, files []string) {
 	if r.Posted != "" && r.Posted == answerKey(answer) {
-		s.ChannelMessageSend(r.ChannelID, "-# ✅ 재시작 전에 이미 끝나 답한 요청이라 다시 실행하지 않습니다")
+		s.ChannelMessageSend(r.ChannelID, "-# "+i18n.T("✅ That request was already answered before the restart, so it does not run again"))
 	} else {
-		s.ChannelMessageSend(r.ChannelID, "-# 🔁 재시작 전에 끝나 있던 답입니다 (다시 실행하지 않음)")
+		s.ChannelMessageSend(r.ChannelID, "-# "+i18n.T("🔁 This answer was finished before the restart (not run again)"))
 		h.sendLongMessage(s, r.ChannelID, answer)
 		h.sendFiles(s, r.ChannelID, files)
 	}

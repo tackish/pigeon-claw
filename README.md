@@ -41,7 +41,7 @@ Needs macOS and at least one agent CLI, signed in:
 | Codex | `codex` installed → `codex login` |
 | Antigravity | `agy` installed and signed in |
 
-> **Claude subscription and third-party tools.** pigeon-claw runs the official `claude` CLI; it never touches its tokens. Driving a subscription through any wrapper may still conflict with [Anthropic's Consumer Terms](https://www.anthropic.com/policies/consumer-terms). Use at your own risk, or use the `claude` provider with an `ANTHROPIC_API_KEY`. Google's terms do not allow sharing one person's Antigravity quota: keep it to channels only you use.
+> **Claude subscription and third-party tools.** pigeon-claw runs the official `claude` CLI; it never touches its tokens. Driving a subscription through any wrapper may still conflict with [Anthropic's Consumer Terms](https://www.anthropic.com/policies/consumer-terms). Use at your own risk. Google's terms do not allow sharing one person's Antigravity quota: keep it to channels only you use.
 
 ## Setup
 
@@ -58,7 +58,7 @@ Needs macOS and at least one agent CLI, signed in:
 pigeon-claw init
 ```
 
-It asks for the bot token, the providers and the channels, and checks macOS permissions (Full Disk Access, Accessibility, Screen Recording, Automation). The config goes to `~/.pigeon-claw/config`.
+It asks for the bot token and the channels, shows which agent CLIs are installed, and checks macOS permissions (Full Disk Access, Accessibility, Screen Recording, Automation). The config goes to `~/.pigeon-claw/config`.
 
 ### 3. Start
 
@@ -74,16 +74,16 @@ Write in the channel. To add channels later: `!channel add <#channel or ID>` (ad
 
 Write what you want done. While the agent works:
 
-- What it does shows up in order, between what it says: `🔧 go test ./...`, `📄 main.go 확인`, `✏️ e280.py 수정 (+22 −3)`. A live progress message sits at the bottom with its checklist, sub-agents and background jobs.
+- What it does shows up in order, between what it says: `🔧 go test ./...`, `📄 Read main.go`, `✏️ Edit e280.py (+22 −3)`. A live progress message sits at the bottom with its checklist, sub-agents and background jobs.
 - What it writes reaches the channel as it writes it. Pictures it opens or saves are posted too.
 - You can keep writing; your messages reach the same run.
-- A background job or sub-agent that ends leaves `✅ 백그라운드 명령: … 끝남`.
+- A background job or sub-agent that ends leaves `✅ background command: … done`.
 - Every reply ends with a footer: time, agent and model, session and folder, usage.
 
 ```
-✅ 완료 | 2m5s | 1.5k tokens
+✅ Done | 2m5s | 1.5k tokens
 🤖 Claude Code · claude-opus-5-5[1m]
-🧵 세션 322b8c1d · 📁 ~/work/app
+🧵 session 322b8c1d · 📁 ~/work/app
 📊 Claude 7d 84% ⚠️ · Codex 30d 25%
 ```
 
@@ -95,14 +95,14 @@ One menu for everything:
 
 1. **A model menu per agent.** Pick a model and the channel switches to that agent at once. Only the picked agent answers, even when it is out of quota; nothing moves to another agent by itself. The lists come live from each CLI.
 2. **The last menu is the current agent's sessions.**
-   - **새 세션으로 시작…**: a fresh conversation in a folder you pick, like in Finder:
+   - **Start a new session…**: a fresh conversation in a folder you pick, like in Finder:
 
      ```
      📂 ~ › game-design › game                  ← the folder open now
      [ ~ › ] [ game-design › ] [ game ]          ← breadcrumb: press one to go up to it
-     [ 📁 하위 폴더 열기 (12개) ▾ ]              ← go into a subfolder (by name, ◀ ▶ for more)
-     [ 🕘 최근 작업 폴더로 바로 가기 ▾ ]         ← where sessions recently worked
-     [ ✅ "game"에서 시작 ] [ ✏️ 경로 입력 ] [ 돌아가기 ]
+     [ 📁 Open a subfolder (12) ▾ ]              ← go into a subfolder (by name, ◀ ▶ for more)
+     [ 🕘 Go to a recent work folder ▾ ]         ← where sessions recently worked
+     [ ✅ Start in "game" ] [ ✏️ Type a path ] [ Back ]
      ```
 
      It opens on the folder the channel works in: press ✅ right away to clear the context and carry on from your notes there (`state.md`). Folders with a `state.md`, `CLAUDE.md` or `AGENTS.md`, or a git repo, say so. ✅ asks for a name (optional) — what the session goes by in this menu, the Claude/Codex app and `claude --resume`. Antigravity names its own.
@@ -124,7 +124,7 @@ The reply says why (usage limit, bad model, error), with buttons to switch or ha
 
 ### Usage
 
-Every agent's subscription usage is read every 5 minutes and after replies. It is shown in the bot's Discord status, in every footer, and in `!usage`. Crossing 80/90/95% warns once with handoff buttons; **다시 묻지 않기** or `!usage warn off` turns that off.
+Every agent's subscription usage is read every 5 minutes and after replies. It is shown in the bot's Discord status, short enough for the member list (`Claude 64% Codex 22% Agy 45%`, the fullest window of each; Agy is Antigravity), in full in every footer, and in `!usage`. Crossing 80/90/95% warns once with handoff buttons; **Don't ask again** or `!usage warn off` turns that off.
 
 ### Restarts and updates
 
@@ -142,32 +142,27 @@ Every agent's subscription usage is read every 5 minutes and after replies. It i
 | `!status` | Agent, folder, sessions, usage, queue, last error |
 | `!usage` | Re-read every agent's usage now; `!usage warn on\|off` |
 | `!channels` | Channels this bot answers in, with their agent and folder |
+| `!language [en\|ko]` | The language of the bot's own messages: English (default) or 한국어. Agents answer in the language you write in |
 | `!channel add\|remove <channel> [mention]` | Answer in another channel too, or stop; saved, no restart |
 | `!update` | Update pigeon-claw and restart |
 | `!help` | This list |
 
-Reactions on your message: 👀 working · ✅ ⚙ 🔧 done · 📸 screenshot · ⏸️ stopped by a restart · 🛑 cancelled · ❌ failed.
+Reactions on your message: 👀 working · ✅ ⚙ 🔧 done · ⏸️ stopped by a restart · 🛑 cancelled · ❌ failed.
 
 ## Configuration
 
-`~/.pigeon-claw/config` (written by `pigeon-claw init`; `pigeon-claw -h` lists everything). Channel lists are picked up within seconds; other changes need `pigeon-claw restart`.
+`~/.pigeon-claw/config` (written by `pigeon-claw init`). Only the bot token is required: the agent, model and session of each channel are picked in Discord with `!model`, and every installed agent CLI (Claude Code, Codex, Antigravity) is offered there. A channel that never picked one uses Claude Code, or the first installed.
 
 | Variable | Default | |
 |---|---|---|
 | `DISCORD_TOKEN` | — | Bot token (required) |
-| `ALLOWED_CHANNELS` | all | Channels that answer every message |
-| `MENTION_CHANNELS` | — | Channels that answer only @mentions |
-| `PROVIDER_PRIORITY` | `claude,openai,gemini,ollama` | Providers for channels that never picked an agent, tried in order |
-| `AGENTS` | `auto` | Agent CLIs offered in `!model`: `auto` (installed ones), `none`, or a list |
-| `CLAUDE_CLI_MODEL` | `claude-opus-5-5[1m]` | Default Claude Code model |
-| `CODEX_CLI_MODEL` | Codex's own | Default Codex model |
-| `ANTIGRAVITY_CLI_MODEL` | agy's own | Default Antigravity model |
-| `USAGE_WARNINGS` | on | `off` stops the 80/90/95% warnings |
-| `SYSTEM_PROMPT_FILE` | `~/.pigeon-claw/prompt.md` | Your own system prompt |
-| `REQUEST_TIMEOUT` | none | Limit per API provider call (agent CLIs never time out) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `ALLOWED_CHANNELS` | all | Channels that answer every message; written by `!channel` |
+| `MENTION_CHANNELS` | — | Channels that answer only @mentions; written by `!channel` |
+| `USAGE_WARNINGS` | on | `off` stops the 80/90/95% warnings; written by `!usage warn` |
+| `LANGUAGE` | `en` | Language of the bot's messages (`en`, `ko`); written by `!language` |
 
-Providers: `claude-cli`, `codex-cli`, `antigravity-cli` (agent CLIs, recommended), and `claude`, `openai`, `gemini`, `ollama` (APIs, with pigeon-claw's own shell, file, screenshot and AppleScript tools).
+Channel lists are picked up within seconds; other changes need `pigeon-claw restart`. Your own system prompt goes in `~/.pigeon-claw/prompt.md`. `pigeon-claw doctor` names keys an older version wrote that are no longer used.
 
 Agents save pictures to `$PIGEON_OUTBOX` to post them; the default prompt tells them so.
 

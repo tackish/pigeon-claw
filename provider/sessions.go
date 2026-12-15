@@ -270,7 +270,7 @@ func cleanPrompt(text string) string {
 			}
 		}
 	}
-	if strings.HasPrefix(text, "[첨부된 이미지") {
+	if strings.HasPrefix(text, imageNoteHeader) || strings.HasPrefix(text, "[첨부된 이미지") { // i18n:keep (written by older versions)
 		if i := strings.Index(text, "\n\n"); i >= 0 {
 			text = strings.TrimSpace(text[i+2:])
 		}

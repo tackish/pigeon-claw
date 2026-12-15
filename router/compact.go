@@ -2,8 +2,9 @@ package router
 
 import (
 	"context"
-	"fmt"
+	"errors"
 
+	"github.com/tackish/pigeon-claw/i18n"
 	"github.com/tackish/pigeon-claw/provider"
 )
 
@@ -25,11 +26,11 @@ func (r *Router) Compact(ctx context.Context, channelID string) (*CompactResult,
 		}
 	}
 	if c == nil {
-		return nil, fmt.Errorf("%s는 세션 압축을 지원하지 않습니다", agent)
+		return nil, errors.New(i18n.F("%s cannot compact its session", agent))
 	}
 	native, ok := r.sessions.GetOrCreate(channelID).NativeSession(agent)
 	if !ok || native.ID == "" {
-		return nil, fmt.Errorf("이 채널에는 아직 %s 세션이 없습니다", agent)
+		return nil, errors.New(i18n.F("this channel has no %s session yet", agent))
 	}
 	res, err := c.Compact(ctx, native.ID)
 	if err != nil {

@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/bwmarrin/discordgo"
-	"github.com/tackish/pigeon-claw/executor"
 	"github.com/tackish/pigeon-claw/prompt"
 	"github.com/tackish/pigeon-claw/provider"
 	"github.com/tackish/pigeon-claw/router"
@@ -32,9 +31,9 @@ func (a savedSessions) ListSessions(limit int) ([]provider.SessionInfo, error) {
 
 func sessionMenuHandler(t *testing.T, ps ...provider.Provider) *Handler {
 	t.Helper()
-	r := router.New(ps, []string{ps[0].Name()}, session.NewStore(50, t.TempDir()),
-		prompt.NewBuilder("", ""), executor.New(time.Second, 1000), 5, 0)
-	return NewHandler(r, nil, nil, "")
+	r := router.New(ps, session.NewStore(t.TempDir()),
+		prompt.NewBuilder(""))
+	return NewHandler(r, nil, nil)
 }
 
 // sessionRow is the picker's last menu.

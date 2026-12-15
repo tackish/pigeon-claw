@@ -9,12 +9,7 @@ import (
 // from the user's ~/.pigeon-claw/config file.
 func clearConfigEnv() {
 	for _, key := range []string{
-		"DISCORD_TOKEN", "PROVIDER_PRIORITY", "ANTHROPIC_API_KEY",
-		"OPENAI_API_KEY", "GEMINI_API_KEY", "OLLAMA_HOST", "OLLAMA_MODEL",
-		"ANTHROPIC_MODEL", "OPENAI_MODEL", "GEMINI_MODEL", "SYSTEM_PROMPT",
-		"SYSTEM_PROMPT_FILE", "LOG_LEVEL", "RESPONSE_LANGUAGE",
-		"MAX_SESSION_MESSAGES", "MAX_TOOL_ITERATIONS", "MAX_TOOL_OUTPUT",
-		"REQUEST_TIMEOUT", "EXEC_TIMEOUT", "SESSION_DIR",
+		"DISCORD_TOKEN", "LOG_LEVEL", "USAGE_WARNINGS",
 		"ALLOWED_CHANNELS", "MENTION_CHANNELS",
 	} {
 		os.Unsetenv(key)
@@ -47,17 +42,11 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if cfg.OllamaHost != "http://localhost:11434" {
-		t.Fatalf("expected default OLLAMA_HOST, got '%s'", cfg.OllamaHost)
+	if cfg.LogLevel != "info" || !cfg.UsageWarnings || cfg.AllowedChannels != nil || cfg.SystemPrompt != "" {
+		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
-	if cfg.MaxSessionMessages != 50 {
-		t.Fatalf("expected 50, got %d", cfg.MaxSessionMessages)
-	}
-	if cfg.MaxToolIterations != 10 {
-		t.Fatalf("expected 10, got %d", cfg.MaxToolIterations)
-	}
-	if len(cfg.ProviderPriority) != 4 {
-		t.Fatalf("expected 4 default providers, got %d", len(cfg.ProviderPriority))
+	if want := os.Getenv("HOME") + "/.pigeon-claw/sessions"; cfg.SessionDir != want {
+		t.Fatalf("sessions should live in %s, got %s", want, cfg.SessionDir)
 	}
 }
 
@@ -72,25 +61,23 @@ func TestLoadCustomValues(t *testing.T) {
 	configDir := tmpHome + "/.pigeon-claw"
 	os.MkdirAll(configDir, 0755)
 	os.WriteFile(configDir+"/config", []byte(
-		"DISCORD_TOKEN=test-token\nPROVIDER_PRIORITY=ollama,claude\nMAX_SESSION_MESSAGES=100\nALLOWED_CHANNELS=ch1,ch2,ch3\n",
+		"DISCORD_TOKEN=test-token\nALLOWED_CHANNELS=ch1, ch2,,ch3\nUSAGE_WARNINGS=off\n",
 	), 0644)
+	os.WriteFile(configDir+"/prompt.md", []byte("  be brief\n"), 0644)
 
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if len(cfg.ProviderPriority) != 2 {
-		t.Fatalf("expected 2 providers, got %d", len(cfg.ProviderPriority))
+	if len(cfg.AllowedChannels) != 3 || cfg.AllowedChannels[1] != "ch2" {
+		t.Fatalf("expected 3 channels, got %q", cfg.AllowedChannels)
 	}
-	if cfg.ProviderPriority[0] != "ollama" {
-		t.Fatalf("expected 'ollama' first, got '%s'", cfg.ProviderPriority[0])
+	if cfg.UsageWarnings {
+		t.Fatal("USAGE_WARNINGS=off should turn the warnings off")
 	}
-	if cfg.MaxSessionMessages != 100 {
-		t.Fatalf("expected 100, got %d", cfg.MaxSessionMessages)
-	}
-	if len(cfg.AllowedChannels) != 3 {
-		t.Fatalf("expected 3 channels, got %d", len(cfg.AllowedChannels))
+	if cfg.SystemPrompt != "be brief" {
+		t.Fatalf("prompt.md should be the system prompt, got %q", cfg.SystemPrompt)
 	}
 }
 

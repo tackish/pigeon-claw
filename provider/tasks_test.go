@@ -13,7 +13,7 @@ import (
 // background and answers; when the worker finishes, the CLI starts a turn
 // by itself and the agent reports. The run must stay open for that.
 func TestRunStaysOpenUntilBackgroundWorkReports(t *testing.T) {
-	c := NewClaudeCLI("test-model", "")
+	c := NewClaudeCLI("test-model")
 	stdin := &fakeStdin{}
 	ss := &steerSession{stdin: stdin}
 
@@ -99,7 +99,7 @@ func TestCodexSubAgentsAreTracked(t *testing.T) {
 // reaches the channel as it is written; the turn's result, which repeats
 // the last one, is not posted again. Sub-agent text stays out.
 func TestClaudeMessagesArePostedAsWritten(t *testing.T) {
-	c := NewClaudeCLI("test-model", "")
+	c := NewClaudeCLI("test-model")
 	ss := &steerSession{stdin: &fakeStdin{}}
 
 	var events []string
@@ -135,7 +135,7 @@ func TestClaudeMessagesArePostedAsWritten(t *testing.T) {
 // stops it itself (TaskStop) and answers. Claude may never report it as
 // ended — the run must not wait for it.
 func TestStoppedBackgroundCommandDoesNotHoldTheRun(t *testing.T) {
-	c := NewClaudeCLI("test-model", "")
+	c := NewClaudeCLI("test-model")
 	stdin := &fakeStdin{}
 	ss := &steerSession{stdin: stdin}
 	cmd := streamJSONCmd(
@@ -166,7 +166,7 @@ func TestRunEndsWhenWaitedOnSubAgentFinishedOnDisk(t *testing.T) {
 	pendingCheckEvery, pendingKillAfter = 50*time.Millisecond, 200*time.Millisecond
 	defer func() { pendingCheckEvery, pendingKillAfter = oldEvery, oldKill }()
 
-	c := NewClaudeCLI("test-model", "")
+	c := NewClaudeCLI("test-model")
 	stdin := &fakeStdin{}
 	ss := &steerSession{stdin: stdin}
 	cmd := streamJSONCmd(
@@ -202,7 +202,7 @@ func TestRunEndsWhenWaitedOnSubAgentFinishedOnDisk(t *testing.T) {
 // stopped job and an empty no-turn result before answering our message.
 // The run must stay open to messages sent while it works.
 func TestResumeNoticeDoesNotCloseTheRun(t *testing.T) {
-	c := NewClaudeCLI("test-model", "")
+	c := NewClaudeCLI("test-model")
 	stdin := &fakeStdin{}
 	ss := &steerSession{stdin: stdin}
 	closedAtAnswer := true

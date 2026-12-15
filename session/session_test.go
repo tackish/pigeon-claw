@@ -8,70 +8,11 @@ import (
 	"github.com/tackish/pigeon-claw/provider"
 )
 
-func TestSessionAppendAndHistory(t *testing.T) {
-	dir := t.TempDir()
-	store := NewStore(50, dir)
-
-	sess := store.GetOrCreate("ch1")
-	sess.Append(provider.Message{Role: provider.RoleUser, Content: "hello"})
-	sess.Append(provider.Message{Role: provider.RoleAssistant, Content: "hi"})
-
-	history := sess.History()
-	if len(history) != 2 {
-		t.Fatalf("expected 2 messages, got %d", len(history))
-	}
-	if history[0].Content != "hello" {
-		t.Fatalf("expected 'hello', got '%s'", history[0].Content)
-	}
-}
-
-func TestSlidingWindow(t *testing.T) {
-	dir := t.TempDir()
-	store := NewStore(5, dir) // max 5 messages
-
-	sess := store.GetOrCreate("ch2")
-	for i := 0; i < 10; i++ {
-		sess.Append(provider.Message{Role: provider.RoleUser, Content: "msg"})
-	}
-
-	if len(sess.History()) != 5 {
-		t.Fatalf("expected 5 messages after truncation, got %d", len(sess.History()))
-	}
-}
-
-func TestFilePersistence(t *testing.T) {
-	dir := t.TempDir()
-	store := NewStore(50, dir)
-
-	sess := store.GetOrCreate("ch3")
-	sess.Append(provider.Message{Role: provider.RoleUser, Content: "persist me"})
-	sess.Append(provider.Message{Role: provider.RoleAssistant, Content: "ok"})
-
-	// Check file exists
-	filePath := filepath.Join(dir, "channel_ch3.json")
-	if _, err := os.Stat(filePath); os.IsNotExist(err) {
-		t.Fatal("session file not created")
-	}
-
-	// Load from disk in new store
-	store2 := NewStore(50, dir)
-	sess2 := store2.GetOrCreate("ch3")
-	history := sess2.History()
-
-	if len(history) != 2 {
-		t.Fatalf("expected 2 messages after restore, got %d", len(history))
-	}
-	if history[0].Content != "persist me" {
-		t.Fatalf("expected 'persist me', got '%s'", history[0].Content)
-	}
-}
-
 func TestResetStartsOverButKeepsTheAgentChoice(t *testing.T) {
 	dir := t.TempDir()
-	store := NewStore(50, dir)
+	store := NewStore(dir)
 
 	sess := store.GetOrCreate("ch4")
-	sess.Append(provider.Message{Role: provider.RoleUser, Content: "bye"})
 	sess.Record(provider.RoleUser, "", "", "bye")
 	sess.SetAgentModel("codex-cli", "gpt-6-luna", true)
 	sess.SetNativeSession("codex-cli", "thread-1", 1)
@@ -81,9 +22,9 @@ func TestResetStartsOverButKeepsTheAgentChoice(t *testing.T) {
 		t.Fatal("conversation log should be removed on reset")
 	}
 
-	sess2 := NewStore(50, dir).GetOrCreate("ch4")
-	if len(sess2.History()) != 0 || sess2.LastSeq() != 0 {
-		t.Fatalf("expected an empty conversation after reset, got %d messages, seq %d", len(sess2.History()), sess2.LastSeq())
+	sess2 := NewStore(dir).GetOrCreate("ch4")
+	if sess2.LastSeq() != 0 {
+		t.Fatalf("expected an empty conversation after reset, got seq %d", sess2.LastSeq())
 	}
 	if _, ok := sess2.NativeSession("codex-cli"); ok {
 		t.Fatal("native sessions should be dropped on reset")
@@ -93,32 +34,9 @@ func TestResetStartsOverButKeepsTheAgentChoice(t *testing.T) {
 	}
 }
 
-func TestExportContext(t *testing.T) {
-	dir := t.TempDir()
-	store := NewStore(50, dir)
-
-	sess := store.GetOrCreate("ch5")
-	sess.Append(provider.Message{Role: provider.RoleUser, Content: "what is go?"})
-	sess.Append(provider.Message{Role: provider.RoleAssistant, Content: "Go is a programming language"})
-
-	export := sess.ExportContext()
-	if export == "" {
-		t.Fatal("export is empty")
-	}
-	if !contains(export, "what is go?") {
-		t.Fatal("export missing user message")
-	}
-	if !contains(export, "Go is a programming language") {
-		t.Fatal("export missing assistant message")
-	}
-	if !contains(export, "continue this conversation") {
-		t.Fatal("export missing continuation instruction")
-	}
-}
-
 func TestActiveProvider(t *testing.T) {
 	dir := t.TempDir()
-	store := NewStore(50, dir)
+	store := NewStore(dir)
 
 	sess := store.GetOrCreate("ch6")
 	sess.SetActiveProvider("claude")
@@ -127,7 +45,7 @@ func TestActiveProvider(t *testing.T) {
 	}
 
 	// Persist and restore
-	store2 := NewStore(50, dir)
+	store2 := NewStore(dir)
 	sess2 := store2.GetOrCreate("ch6")
 	if sess2.GetActiveProvider() != "claude" {
 		t.Fatal("active provider not restored")
@@ -136,7 +54,7 @@ func TestActiveProvider(t *testing.T) {
 
 func TestNativeSessionsPersistPerAgent(t *testing.T) {
 	dir := t.TempDir()
-	sess := NewStore(50, dir).GetOrCreate("ch_cli")
+	sess := NewStore(dir).GetOrCreate("ch_cli")
 
 	if _, ok := sess.NativeSession("claude-cli"); ok {
 		t.Fatal("expected no session initially")
@@ -144,7 +62,7 @@ func TestNativeSessionsPersistPerAgent(t *testing.T) {
 	sess.SetNativeSession("claude-cli", "claude-uuid", 3)
 	sess.SetNativeSession("codex-cli", "codex-thread", 5)
 
-	sess2 := NewStore(50, dir).GetOrCreate("ch_cli")
+	sess2 := NewStore(dir).GetOrCreate("ch_cli")
 	c, ok := sess2.NativeSession("claude-cli")
 	if !ok || c.ID != "claude-uuid" || c.Synced != 3 {
 		t.Fatalf("claude session not restored: %+v %v", c, ok)
@@ -172,7 +90,7 @@ func TestLegacyCLISessionIDIsMigrated(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sess := NewStore(50, dir).GetOrCreate("ch_old")
+	sess := NewStore(dir).GetOrCreate("ch_old")
 	n, ok := sess.NativeSession("claude-cli")
 	if !ok || n.ID != "abc-123-uuid" {
 		t.Fatalf("legacy session not migrated: %+v %v", n, ok)
@@ -182,7 +100,7 @@ func TestLegacyCLISessionIDIsMigrated(t *testing.T) {
 	}
 
 	// And the migration sticks after another restart.
-	again, ok := NewStore(50, dir).GetOrCreate("ch_old").NativeSession("claude-cli")
+	again, ok := NewStore(dir).GetOrCreate("ch_old").NativeSession("claude-cli")
 	if !ok || again.ID != "abc-123-uuid" {
 		t.Fatalf("migration not persisted: %+v %v", again, ok)
 	}
@@ -190,14 +108,14 @@ func TestLegacyCLISessionIDIsMigrated(t *testing.T) {
 
 func TestLogIsNeverTrimmedAndSurvivesRestart(t *testing.T) {
 	dir := t.TempDir()
-	sess := NewStore(5, dir).GetOrCreate("ch_log") // tiny API window
+	sess := NewStore(dir).GetOrCreate("ch_log")
 
 	for i := 0; i < 20; i++ {
 		sess.Record(provider.RoleUser, "", "", "q")
 		sess.Record(provider.RoleAssistant, "claude-cli", "claude-opus-5-5", "a")
 	}
 
-	sess2 := NewStore(5, dir).GetOrCreate("ch_log")
+	sess2 := NewStore(dir).GetOrCreate("ch_log")
 	all := sess2.Between(0, 0)
 	if len(all) != 40 || sess2.LastSeq() != 40 {
 		t.Fatalf("expected 40 log entries, got %d (seq %d)", len(all), sess2.LastSeq())
@@ -216,15 +134,13 @@ func TestLogIsNeverTrimmedAndSurvivesRestart(t *testing.T) {
 }
 
 func TestConcurrentAccess(t *testing.T) {
-	dir := t.TempDir()
-	store := NewStore(100, dir)
-	sess := store.GetOrCreate("ch7")
+	sess := NewStore(t.TempDir()).GetOrCreate("ch7")
 
 	done := make(chan bool, 10)
 	for i := 0; i < 10; i++ {
 		go func() {
 			for j := 0; j < 50; j++ {
-				sess.Append(provider.Message{Role: provider.RoleUser, Content: "concurrent"})
+				sess.Record(provider.RoleUser, "", "", "concurrent")
 			}
 			done <- true
 		}()
@@ -233,10 +149,8 @@ func TestConcurrentAccess(t *testing.T) {
 		<-done
 	}
 
-	// Should have exactly 100 (max) due to sliding window
-	count := len(sess.History())
-	if count != 100 {
-		t.Fatalf("expected 100 messages, got %d", count)
+	if got := len(sess.Between(0, 0)); got != 500 || sess.LastSeq() != 500 {
+		t.Fatalf("expected 500 log entries, got %d (seq %d)", got, sess.LastSeq())
 	}
 }
 

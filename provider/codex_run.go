@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tackish/pigeon-claw/i18n"
 )
 
 // codexRun is one pigeon-claw request on a Codex thread in the app server.
@@ -90,7 +92,7 @@ func (c *CodexCLI) sendViaServer(ctx context.Context, req SessionRequest) (*Resp
 	}
 
 	if req.OnStatus != nil {
-		req.OnStatus("💭 codex 시작...")
+		req.OnStatus(i18n.T("💭 codex starting..."))
 	}
 	var raw json.RawMessage
 	var err error
@@ -327,9 +329,9 @@ func (it codexItem) step() (Step, bool) {
 		return Step{Icon: "🔌", Target: it.Tool}, true
 	case "webSearch":
 		if it.Query == "" {
-			return Step{Icon: "🌐", Target: "웹", Verb: "검색"}, true
+			return Step{Icon: "🌐", Target: i18n.T("web"), Verb: VerbSearch}, true
 		}
-		return Step{Icon: "🌐", Target: "'" + it.Query + "'", Verb: "검색"}, true
+		return Step{Icon: "🌐", Target: "'" + it.Query + "'", Verb: VerbSearch}, true
 	}
 	return Step{}, false
 }
@@ -427,13 +429,13 @@ func (r *codexRun) itemDoneLocked(ctx context.Context, it codexItem) {
 		}
 	case "commandExecution":
 		r.tools.add("shell")
-		r.status("TOOL_END:⚙ tool 완료, 다음 단계...")
+		r.status("TOOL_END:" + i18n.T("⚙ Tool done, next step..."))
 	case "fileChange":
 		r.tools.add("edit")
-		r.status("TOOL_END:⚙ 파일 수정 완료")
+		r.status("TOOL_END:" + i18n.T("⚙ File edit done"))
 	case "mcpToolCall":
 		r.tools.add(it.Server + "." + it.Tool)
-		r.status("TOOL_END:⚙ tool 완료, 다음 단계...")
+		r.status("TOOL_END:" + i18n.T("⚙ Tool done, next step..."))
 	case "webSearch":
 		r.tools.add("web_search")
 	case "collabAgentToolCall":
@@ -540,7 +542,7 @@ func (r *codexRun) afterTurnLocked(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	if running > 0 {
-		r.status(fmt.Sprintf("⏳ 워커 %d개 진행 중 — 끝나면 에이전트가 이어서 보고합니다", running))
+		r.status(i18n.F("⏳ %d workers running — the agent reports when they finish", running))
 		return false, nil
 	}
 	r.closed = true
@@ -566,11 +568,11 @@ func (r *codexRun) reportLocked(ctx context.Context) {
 			running++
 		}
 	}
-	msg := fmt.Sprintf("[pigeon-claw] 서브에이전트 작업이 끝났습니다: %s. 결과를 확인해서 사용자에게 보고하세요.", strings.Join(names, ", "))
+	msg := fmt.Sprintf("[pigeon-claw] Sub-agent work finished: %s. Check the results and report them to the user.", strings.Join(names, ", "))
 	if running > 0 {
-		msg += fmt.Sprintf(" 아직 %d개가 진행 중이니 그것은 기다리지 말고 지금까지의 결과만 보고하세요 — 끝나면 다시 알려드립니다.", running)
+		msg += fmt.Sprintf(" %d more are still running; don't wait for them — report what is done so far. You will be told when they finish.", running)
 	}
-	r.status("📨 워커 결과 보고 요청: " + strings.Join(names, ", "))
+	r.status(i18n.T("📨 Asked the agent to report on workers: ") + strings.Join(names, ", "))
 	if err := r.startTurnLocked(ctx, textInput(msg, nil), ""); err != nil {
 		slog.Warn("codex report turn failed", "thread", r.thread, "error", err)
 	}

@@ -13,9 +13,6 @@
 //     switch agents: an agent that missed turns is handed the part of the
 //     log it hasn't seen, and an agent whose session is gone is reseeded
 //     from the whole log.
-//
-// API providers, which have no session of their own, still get a sliding
-// window of recent messages (Messages).
 package session
 
 import (
@@ -67,8 +64,8 @@ type Session struct {
 	mu        sync.Mutex
 	ChannelID string `json:"channel_id"`
 
-	// Agent is the provider this channel talks to; empty means the first
-	// in PROVIDER_PRIORITY.
+	// Agent is the provider this channel talks to; empty means the
+	// default (the first installed).
 	Agent string `json:"agent,omitempty"`
 	// Models holds this channel's model per agent. Absent means the
 	// agent's configured default.
@@ -87,30 +84,26 @@ type Session struct {
 	// Seq is the sequence number of the last log entry.
 	Seq int `json:"seq"`
 
-	// Messages is a sliding window for API providers without sessions.
-	Messages       []provider.Message `json:"messages"`
-	ActiveProvider string             `json:"active_provider"`
+	ActiveProvider string `json:"active_provider"`
 
 	// CLISessionID is the pre-multi-agent field for the claude-cli
 	// session. Read once and moved into Sessions so an upgrade keeps the
 	// running conversation.
 	CLISessionID string `json:"cli_session_id,omitempty"`
 
-	maxMessages int
-	sessionDir  string
+	sessionDir string
 }
 
 type Store struct {
-	sessions    sync.Map
-	maxMessages int
-	sessionDir  string
+	sessions   sync.Map
+	sessionDir string
 }
 
-func NewStore(maxMessages int, sessionDir string) *Store {
+func NewStore(sessionDir string) *Store {
 	if err := os.MkdirAll(sessionDir, 0755); err != nil {
 		slog.Error("failed to create session directory", "path", sessionDir, "error", err)
 	}
-	s := &Store{maxMessages: maxMessages, sessionDir: sessionDir}
+	s := &Store{sessionDir: sessionDir}
 	s.loadAll()
 	return s
 }
@@ -132,10 +125,8 @@ func (s *Store) GetOrCreate(channelID string) *Session {
 		return actual.(*Session)
 	}
 	sess := &Session{
-		ChannelID:   channelID,
-		Messages:    make([]provider.Message, 0),
-		maxMessages: s.maxMessages,
-		sessionDir:  s.sessionDir,
+		ChannelID:  channelID,
+		sessionDir: s.sessionDir,
 	}
 	actual, _ := s.sessions.LoadOrStore(channelID, sess)
 	return actual.(*Session)
@@ -151,7 +142,6 @@ func (s *Store) loadFile(path string) *Session {
 		slog.Warn("failed to parse session file", "file", path, "error", err)
 		return nil
 	}
-	sess.maxMessages = s.maxMessages
 	sess.sessionDir = s.sessionDir
 	if sess.migrate() {
 		sess.save()
@@ -212,7 +202,6 @@ func (s *Store) loadAll() {
 func (s *Store) Reset(channelID string) {
 	sess := s.GetOrCreate(channelID)
 	sess.mu.Lock()
-	sess.Messages = make([]provider.Message, 0)
 	sess.ActiveProvider = ""
 	sess.Sessions = nil
 	sess.Handoffs = nil
@@ -547,24 +536,6 @@ func (s *Store) ChannelsUsing(agent, id string) []string {
 	return out
 }
 
-// --- API-provider window ---
-
-func (sess *Session) Append(msg provider.Message) {
-	sess.mu.Lock()
-	sess.Messages = append(sess.Messages, msg)
-	sess.truncate()
-	sess.mu.Unlock()
-	sess.save()
-}
-
-func (sess *Session) History() []provider.Message {
-	sess.mu.Lock()
-	defer sess.mu.Unlock()
-	msgs := make([]provider.Message, len(sess.Messages))
-	copy(msgs, sess.Messages)
-	return msgs
-}
-
 func (sess *Session) GetActiveProvider() string {
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
@@ -576,38 +547,6 @@ func (sess *Session) SetActiveProvider(name string) {
 	sess.ActiveProvider = name
 	sess.mu.Unlock()
 	sess.save()
-}
-
-// ExportContext renders the API window as text, for an API provider that
-// takes over mid-conversation.
-func (sess *Session) ExportContext() string {
-	sess.mu.Lock()
-	defer sess.mu.Unlock()
-
-	var sb strings.Builder
-	sb.WriteString("## Conversation Context (transferred from previous provider)\n\n")
-	sb.WriteString("The following is the conversation history. Continue from where it left off.\n\n")
-	sb.WriteString("### Message History\n")
-	for _, msg := range sess.Messages {
-		switch msg.Role {
-		case provider.RoleUser:
-			sb.WriteString(fmt.Sprintf("- **User**: %s\n", msg.Content))
-		case provider.RoleAssistant:
-			sb.WriteString(fmt.Sprintf("- **Assistant**: %s\n", msg.Content))
-		case provider.RoleTool:
-			sb.WriteString(fmt.Sprintf("- **Tool Result** (call_id: %s): %s\n", msg.ToolCallID, msg.Content))
-		}
-	}
-	sb.WriteString("\nPlease continue this conversation.\n")
-	return sb.String()
-}
-
-func (sess *Session) truncate() {
-	if len(sess.Messages) <= sess.maxMessages {
-		return
-	}
-	excess := len(sess.Messages) - sess.maxMessages
-	sess.Messages = sess.Messages[excess:]
 }
 
 func (sess *Session) save() {

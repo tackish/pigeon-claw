@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tackish/pigeon-claw/i18n"
 	"github.com/tackish/pigeon-claw/provider"
 )
 
@@ -32,13 +33,13 @@ func formatTasks(tasks []provider.Task) string {
 	}
 	var head []string
 	if agents > 0 {
-		head = append(head, fmt.Sprintf("서브에이전트 %d개", agents))
+		head = append(head, i18n.F("%d sub-agents", agents))
 	}
 	if n := len(tasks) - agents; n > 0 {
-		head = append(head, fmt.Sprintf("명령 %d개", n))
+		head = append(head, i18n.F("%d commands", n))
 	}
 	if bg > 0 {
-		head = append(head, fmt.Sprintf("백그라운드 %d개", bg))
+		head = append(head, i18n.F("%d in the background", bg))
 	}
 	var sb strings.Builder
 	sb.WriteString("\n-# 🧵 " + strings.Join(head, " · "))
@@ -53,7 +54,7 @@ func formatTasks(tasks []provider.Task) string {
 		}
 		who := t.Agent
 		if who == "" {
-			who = map[string]string{"shell": "명령", "agent": "에이전트"}[t.Kind]
+			who = i18n.T(map[string]string{"shell": "command", "agent": "agent"}[t.Kind])
 		}
 		line := who
 		if t.Description != "" {
@@ -75,7 +76,7 @@ func formatTasks(tasks []provider.Task) string {
 		sb.WriteString("\n-# " + branch + " " + line)
 	}
 	if n := len(tasks) - len(shown); n > 0 {
-		sb.WriteString(fmt.Sprintf("\n-# └ … %d개 더", n))
+		sb.WriteString("\n-# └ … " + i18n.F("%d more", n))
 	}
 	return sb.String()
 }
@@ -110,14 +111,14 @@ func formatTodos(todos []provider.Todo) string {
 		}
 	}
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "\n-# 📋 할 일 %d/%d", done, len(todos))
+	sb.WriteString("\n-# 📋 " + i18n.F("To do %d/%d", done, len(todos)))
 	start := 0
 	if len(todos) > maxTodoLines && current > 1 {
 		start = min(current-1, len(todos)-maxTodoLines)
 	}
 	end := min(start+maxTodoLines, len(todos))
 	if start > 0 {
-		fmt.Fprintf(&sb, "\n-# ✅ … %d개 완료", start)
+		sb.WriteString("\n-# ✅ … " + i18n.F("%d done", start))
 	}
 	for _, t := range todos[start:end] {
 		mark := "▫"
@@ -130,7 +131,7 @@ func formatTodos(todos []provider.Todo) string {
 		sb.WriteString("\n-# " + mark + " " + truncate(t.Text, 80))
 	}
 	if n := len(todos) - end; n > 0 {
-		fmt.Fprintf(&sb, "\n-# ▫ … %d개 더", n)
+		sb.WriteString("\n-# ▫ … " + i18n.F("%d more", n))
 	}
 	return sb.String()
 }

@@ -2,11 +2,13 @@ package router
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"strings"
 
+	"github.com/tackish/pigeon-claw/i18n"
 	"github.com/tackish/pigeon-claw/provider"
 	"github.com/tackish/pigeon-claw/session"
 )
@@ -128,13 +130,13 @@ func withFolderNote(from, to, message string) string {
 func (r *Router) SessionDir(channelID, agent string) string {
 	sess := r.sessions.GetOrCreate(channelID)
 	native, resume := sess.NativeSession(agent)
-	var sa provider.SessionAware
+	var agentP provider.Provider
 	for _, p := range r.providers {
 		if p.Name() == agent {
-			sa, _ = p.(provider.SessionAware)
+			agentP = p
 		}
 	}
-	return sessionDir(sa, sess, native, resume)
+	return sessionDir(agentP, sess, native, resume)
 }
 
 // sessionDir is the folder an agent's session runs in. pigeon-claw does
@@ -142,9 +144,9 @@ func (r *Router) SessionDir(channelID, agent string) string {
 // (the repo it works on), or where it last ran if that can't be read. A new
 // session starts where the channel's last turn ran — an agent taking over
 // works on the same repo — or in home.
-func sessionDir(sa provider.SessionAware, sess *session.Session, native session.Native, resume bool) string {
+func sessionDir(p provider.Provider, sess *session.Session, native session.Native, resume bool) string {
 	if resume {
-		if loc, ok := sa.(provider.SessionLocator); ok {
+		if loc, ok := p.(provider.SessionLocator); ok {
 			if dir := loc.SessionDir(native.ID); dir != "" {
 				return dir
 			}
@@ -154,7 +156,7 @@ func sessionDir(sa provider.SessionAware, sess *session.Session, native session.
 		}
 	}
 	agent := ""
-	if p, ok := sa.(provider.Provider); ok {
+	if p != nil {
 		agent = p.Name()
 	}
 	if dir := startDir(sess, agent); dir != "" {
@@ -196,7 +198,7 @@ type HandoffResult struct {
 func (r *Router) WriteHandoff(ctx context.Context, channelID, target string, onStatus provider.StatusCallback) (*HandoffResult, error) {
 	from := r.AgentFor(channelID)
 	if from == target {
-		return nil, fmt.Errorf("이미 %s 에이전트를 쓰고 있습니다", target)
+		return nil, errors.New(i18n.F("already using %s", target))
 	}
 	sess := r.sessions.GetOrCreate(channelID)
 	res := &HandoffResult{From: from, FromModel: sess.ModelFor(from)}
@@ -208,36 +210,34 @@ func (r *Router) WriteHandoff(ctx context.Context, channelID, target string, onS
 		return res
 	}
 
-	var sa provider.SessionAware
 	var p provider.Provider
 	for _, cand := range r.providers {
 		if cand.Name() == from {
 			p = cand
-			sa, _ = cand.(provider.SessionAware)
 		}
 	}
-	if sa == nil || !ok {
-		return fallback(fmt.Errorf("%s 세션이 없습니다", from)), nil
+	if p == nil || !ok {
+		return fallback(errors.New(i18n.F("no %s session", from))), nil
 	}
 
 	req := provider.SessionRequest{
-		SystemPrompt: r.promptBuilder.BuildFor(true),
+		SystemPrompt: r.promptBuilder.Build(),
 		SessionID:    native.ID,
 		KeepPrompt:   native.Attached,
-		Dir:          sessionDir(sa, sess, native, true),
+		Dir:          sessionDir(p, sess, native, true),
 		Model:        sess.ModelFor(from),
 		OnStatus:     onStatus,
 		Message:      withHandoff(sess.Between(native.Synced, 0), handoffPrompt(target), false),
 	}
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	resp, err := sa.SendWithSession(cctx, req)
+	resp, err := p.SendWithSession(cctx, req)
 	if err != nil || resp == nil || resp.Content == "" {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		if err == nil {
-			err = fmt.Errorf("빈 응답")
+			err = errors.New(i18n.T("empty reply"))
 		}
 		slog.Warn("handoff note failed, using the log", "agent", from, "error", err)
 		return fallback(err), nil

@@ -2,7 +2,6 @@ package discord
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/tackish/pigeon-claw/i18n"
 	"github.com/tackish/pigeon-claw/update"
 )
 
@@ -29,19 +29,19 @@ var updateMu sync.Mutex
 // should block for.
 func (h *Handler) handleUpdate(s *discordgo.Session, channelID string) {
 	if !updateMu.TryLock() {
-		s.ChannelMessageSend(channelID, "-# ⚠️ 이미 업데이트가 진행 중입니다.")
+		s.ChannelMessageSend(channelID, "-# "+i18n.T("⚠️ An update is already running."))
 		return
 	}
 	defer updateMu.Unlock()
 
 	current := update.Current()
-	s.ChannelMessageSend(channelID, fmt.Sprintf("-# 🔎 현재 `%s` — 최신 릴리스 확인 중...", current))
+	s.ChannelMessageSend(channelID, "-# "+i18n.F("🔎 Now `%s` — checking for the latest release...", current))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	latest, err := update.Latest(ctx)
 	cancel()
 	if err != nil {
-		s.ChannelMessageSend(channelID, fmt.Sprintf("-# ❌ 릴리스 조회 실패: %s", err))
+		s.ChannelMessageSend(channelID, "-# "+i18n.F("❌ Could not look up the release: %s", err))
 		return
 	}
 
@@ -49,28 +49,28 @@ func (h *Handler) handleUpdate(s *discordgo.Session, channelID string) {
 		// A locally built binary carries no release version, so there is
 		// nothing meaningful to compare — upgrading would silently replace
 		// it with the published build.
-		s.ChannelMessageSend(channelID, fmt.Sprintf(
-			"-# ℹ️ 로컬 빌드(`dev`)로 실행 중이라 업데이트를 건너뜁니다. 최신 릴리스는 `%s` 입니다.", latest))
+		s.ChannelMessageSend(channelID, "-# "+i18n.F(
+			"ℹ️ This is a local build (`dev`), so the update is skipped. The latest release is `%s`.", latest))
 		return
 	}
 
 	if !update.IsNewer(latest, current) {
-		s.ChannelMessageSend(channelID, fmt.Sprintf("-# ✅ 이미 최신 버전입니다 (`%s`).", current))
+		s.ChannelMessageSend(channelID, "-# "+i18n.F("✅ Already the latest version (`%s`).", current))
 		return
 	}
 
-	s.ChannelMessageSend(channelID, fmt.Sprintf("-# ⬆ `%s` → `%s` 업데이트 중... (몇 분 걸릴 수 있습니다)", current, latest))
+	s.ChannelMessageSend(channelID, "-# "+i18n.F("⬆ Updating `%s` → `%s`... (this can take a few minutes)", current, latest))
 	slog.Info("updating via discord", "current", current, "latest", latest)
 
 	ctx, cancel = context.WithTimeout(context.Background(), updateTimeout)
 	defer cancel()
 	if err := update.Upgrade(ctx); err != nil {
 		slog.Error("update failed", "error", err)
-		s.ChannelMessageSend(channelID, fmt.Sprintf("-# ❌ 업데이트 실패:\n```%s```", err))
+		s.ChannelMessageSend(channelID, "-# "+i18n.F("❌ Update failed:\n```%s```", err))
 		return
 	}
 
-	s.ChannelMessageSend(channelID, fmt.Sprintf("-# ✅ `%s` 설치 완료. 새 버전으로 재시작합니다...", latest))
+	s.ChannelMessageSend(channelID, "-# "+i18n.F("✅ `%s` installed. Restarting on the new version...", latest))
 	h.restartProcess(channelID)
 }
 

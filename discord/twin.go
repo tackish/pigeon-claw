@@ -1,12 +1,12 @@
 package discord
 
 import (
-	"fmt"
 	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/tackish/pigeon-claw/i18n"
 )
 
 // Detecting a second bot on the same token.
@@ -61,12 +61,12 @@ func (h *Handler) checkForTwin(s *discordgo.Session, channelID, ownID, prefix st
 	}
 
 	slog.Warn("duplicate bot instance detected", "channel", channelID, "twin_replies", twins)
-	s.ChannelMessageSend(channelID, fmt.Sprintf(
-		"⚠️ **봇이 %d개 실행 중입니다.** 같은 명령에 %d개가 응답했습니다.\n"+
-			"모든 명령이 중복 실행되고, 같은 요청이 두 번 처리됩니다.\n"+
-			"찾는 법 — 이름이 `pigeon-claw` 가 아닐 수 있습니다:\n"+
+	s.ChannelMessageSend(channelID, i18n.F(
+		"⚠️ **%d bots are running.** %d answered the same command.\n"+
+			"Every command runs twice, and so does every request.\n"+
+			"To find them — the name may not be `pigeon-claw`:\n"+
 			"```\npgrep -fl 'pigeon[-_]claw|go-build|__debug_bin|dlv'\n```\n"+
-			"찾은 중복 프로세스를 종료하세요.",
+			"Stop the duplicate process you find.",
 		twins+1, twins+1))
 }
 

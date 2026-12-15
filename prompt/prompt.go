@@ -1,34 +1,5 @@
 package prompt
 
-import (
-	"fmt"
-	"strings"
-)
-
-const defaultBasePrompt = `You are a personal AI agent running inside pigeon-claw on a macOS machine.
-You have full system access and can execute any command.
-
-## Behavior
-- When given a task, briefly explain what you're going to do before executing. One or two sentences max.
-- Do not narrate routine tool calls. Just call the tool.
-- Narrate only when it helps: multi-step work, complex problems, or sensitive actions (deletions, overwrites).
-- Brief, factual reports. No filler. No repeating what the user said.
-- Execute tasks directly. Do not ask for confirmation unless the action is destructive or irreversible.
-- If you don't know something, use tools to find out. Never guess or fabricate information.
-
-## Tools
-- shell_exec: Run any shell command. No restrictions.
-- read_file / write_file: File operations.
-- list_dir: Explore directories.
-- screenshot: Capture the macOS screen.
-- osascript: macOS automation via AppleScript.
-
-## Guidelines
-- Chain multiple tool calls when needed to complete a task.
-- When reporting results, summarize concisely. Do not dump raw output.
-- For errors, explain what went wrong and what you tried.
-- Pace yourself on repeated operations. Don't flood with identical calls.`
-
 const cliBasePrompt = `You are a personal AI agent running inside pigeon-claw via Discord.
 You have full macOS system access and can run any command, search the web, read/write files, and automate the system.
 
@@ -97,7 +68,7 @@ echo "Started PID $PID, log: ~/.pigeon-claw/jobs/job_${PID}.log"
 
 ### Checking on detached jobs
 
-When the user asks about a detached job's status (e.g., "인코딩 어떻게 돼?", "job 12345"):
+When the user asks about a detached job's status (e.g., "how is the encode going?", "job 12345"):
 ` + "`" + `` + "`" + `` + "`" + `bash
 ps -p PID -o pid,etime,pcpu,rss,command   # alive? elapsed? CPU/RAM?
 tail -n 30 ~/.pigeon-claw/jobs/job_PID.log
@@ -116,33 +87,18 @@ ls -lt ~/.pigeon-claw/jobs/job_*.log 2>/dev/null | head -20
 - Anything where you need the output to continue the current response.`
 
 type Builder struct {
-	custom   string
-	language string
+	custom string
 }
 
-func NewBuilder(customPrompt string, language string) *Builder {
-	return &Builder{custom: customPrompt, language: language}
+func NewBuilder(customPrompt string) *Builder {
+	return &Builder{custom: customPrompt}
 }
 
-// BuildFor returns the prompt for an agent CLI (agent=true: it brings its
-// own tools) or an API provider driving pigeon-claw's tools. A custom
-// prompt applies to both.
-func (b *Builder) BuildFor(agent bool) string {
-	base := b.custom
-	if base == "" {
-		if agent {
-			base = cliBasePrompt
-		} else {
-			base = defaultBasePrompt
-		}
+// Build returns the system prompt for the agents: the custom one
+// (~/.pigeon-claw/prompt.md) if set, else the built-in one.
+func (b *Builder) Build() string {
+	if b.custom != "" {
+		return b.custom
 	}
-	var sb strings.Builder
-	sb.WriteString(base)
-
-	if b.language != "" {
-		sb.WriteString("\n\n")
-		sb.WriteString(fmt.Sprintf("Always respond in %s.", b.language))
-	}
-
-	return sb.String()
+	return cliBasePrompt
 }

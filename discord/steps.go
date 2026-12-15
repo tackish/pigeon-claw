@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/tackish/pigeon-claw/i18n"
 	"github.com/tackish/pigeon-claw/provider"
 )
 
@@ -44,7 +45,7 @@ func (l *stepLog) add(s provider.Step) {
 				last.step.Added += s.Added
 				last.step.Removed += s.Removed
 				return
-			case s.Verb != "": // "확인", "수정": the same action on another file
+			case s.Verb != "": // "Read", "Edit": the same action on another file
 				last.targets[s.Target] = true
 				last.step.Added += s.Added
 				last.step.Removed += s.Removed
@@ -95,7 +96,7 @@ func (l *stepLog) lines(max int, subs bool) ([]string, int) {
 func (l *stepLog) record() []string {
 	lines, hidden := l.lines(keptSteps, false)
 	if hidden > 0 {
-		lines = append([]string{fmt.Sprintf("⋯ 앞의 %d단계 생략", hidden)}, lines...)
+		lines = append([]string{i18n.F("⋯ %d earlier steps left out", hidden)}, lines...)
 	}
 	return lines
 }
@@ -112,15 +113,15 @@ func finishedBackground(before, now []provider.Task) []provider.Step {
 		if !t.Background || still[t.ID] {
 			continue
 		}
-		kind := "백그라운드 서브에이전트"
+		kind := i18n.T("background sub-agent")
 		if t.Kind == "shell" {
-			kind = "백그라운드 명령"
+			kind = i18n.T("background command")
 		}
 		target := kind
 		if d := strings.TrimSpace(t.Description); d != "" {
 			target += ": " + d
 		}
-		out = append(out, provider.Step{Icon: "✅", Target: target, Verb: "끝남"})
+		out = append(out, provider.Step{Icon: "✅", Target: target, Verb: provider.VerbDone})
 	}
 	return out
 }

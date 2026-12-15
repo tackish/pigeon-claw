@@ -2,10 +2,10 @@ package discord
 
 import (
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/tackish/pigeon-claw/i18n"
 	"github.com/tackish/pigeon-claw/provider"
 	"github.com/tackish/pigeon-claw/router"
 )
@@ -15,11 +15,11 @@ import (
 // Nothing moves to another agent by itself.
 func (h *Handler) failureReply(failures []router.Failure) (string, []discordgo.MessageComponent) {
 	if len(failures) == 0 {
-		return h.msgs.AllProvidersFailed, nil
+		return i18n.T("The agent did not answer. Press 🔄 to try again."), nil
 	}
 	var sb strings.Builder
 	for _, f := range failures {
-		fmt.Fprintf(&sb, "⚠️ **%s** 응답 실패 — %s\n", agentLabel(f.Agent), failureReason(f))
+		sb.WriteString(i18n.F("⚠️ **%s** did not answer — %s", agentLabel(f.Agent), failureReason(f)) + "\n")
 	}
 
 	agent := failures[0].Agent
@@ -28,18 +28,18 @@ func (h *Handler) failureReply(failures []router.Failure) (string, []discordgo.M
 		alt = h.alternativeAgent(agent)
 	}
 	if alt == "" {
-		sb.WriteString("-# 🔄 를 누르면 다시 시도합니다. 다른 모델로 바꾸려면 `!model`")
+		sb.WriteString("-# " + i18n.T("Press 🔄 to try again. To change the model, `!model`"))
 		return sb.String(), nil
 	}
-	sb.WriteString("-# 다른 에이전트로 자동으로 넘기지 않습니다. 전환하거나 인계한 뒤 🔄 를 누르면 이 메시지를 거기서 다시 실행합니다.")
+	sb.WriteString("-# " + i18n.T("Nothing moves to another agent by itself. Switch or hand over, then press 🔄 to run this message there."))
 	return sb.String(), []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
 		discordgo.Button{
-			Label:    agentLabel(alt) + "로 전환만",
+			Label:    i18n.F("Just switch to %s", agentLabel(alt)),
 			Style:    discordgo.PrimaryButton,
 			CustomID: switchButtonPrefix + alt,
 		},
 		discordgo.Button{
-			Label:    agentLabel(alt) + "로 인계",
+			Label:    i18n.F("Hand over to %s", agentLabel(alt)),
 			Style:    discordgo.SecondaryButton,
 			CustomID: handoffButtonPrefix + alt,
 		},
@@ -51,7 +51,7 @@ func (h *Handler) failureReply(failures []router.Failure) (string, []discordgo.M
 func failureReason(f router.Failure) string {
 	err := f.Err
 	if err == nil {
-		return "알 수 없는 오류"
+		return i18n.T("unknown error")
 	}
 	if inner := errors.Unwrap(err); inner != nil && strings.HasPrefix(err.Error(), f.Agent+": ") {
 		err = inner

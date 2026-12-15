@@ -14,14 +14,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tackish/pigeon-claw/i18n"
 )
 
 // AntigravityCLI runs Google's Antigravity CLI (`agy`) headless as an
 // agent, resuming its own conversation each turn. It took over from Gemini
 // CLI, which Google closed to personal accounts in June 2026.
-//
-// Not to be confused with the `gemini` provider, which calls the Gemini
-// HTTP API with pigeon-claw's tools.
 type AntigravityCLI struct {
 	modelSetting
 	models modelCache
@@ -38,8 +37,7 @@ func NewAntigravityCLI(model string) *AntigravityCLI {
 	return &AntigravityCLI{modelSetting: newModelSetting(model)}
 }
 
-func (a *AntigravityCLI) Name() string         { return "antigravity-cli" }
-func (a *AntigravityCLI) SupportsImages() bool { return true }
+func (a *AntigravityCLI) Name() string { return "antigravity-cli" }
 
 // FindAntigravityBin locates the agy binary.
 func FindAntigravityBin() string {
@@ -58,23 +56,6 @@ func AntigravityInstalled() bool { return binInstalled(FindAntigravityBin()) }
 func antigravityDir() string {
 	home, _ := os.UserHomeDir()
 	return filepath.Join(home, ".gemini", "antigravity-cli")
-}
-
-func (a *AntigravityCLI) Send(ctx context.Context, systemPrompt string, messages []Message, tools []Tool) (*Response, error) {
-	return a.SendWithStatus(ctx, systemPrompt, messages, tools, nil)
-}
-
-func (a *AntigravityCLI) SendWithStatus(ctx context.Context, systemPrompt string, messages []Message, tools []Tool, onStatus StatusCallback) (*Response, error) {
-	var sb strings.Builder
-	for _, m := range messages {
-		switch m.Role {
-		case RoleUser:
-			sb.WriteString("User: " + m.Content + "\n")
-		case RoleAssistant:
-			sb.WriteString("Assistant: " + m.Content + "\n")
-		}
-	}
-	return a.SendWithSession(ctx, SessionRequest{SystemPrompt: systemPrompt, Message: sb.String(), OnStatus: onStatus})
 }
 
 func (a *AntigravityCLI) SendWithSession(ctx context.Context, req SessionRequest) (*Response, error) {
@@ -100,7 +81,7 @@ func (a *AntigravityCLI) SendWithSession(ctx context.Context, req SessionRequest
 
 	p := &antigravityStream{onStatus: req.OnStatus, sessionID: req.SessionID}
 	if req.OnStatus != nil {
-		req.OnStatus("💭 antigravity 시작...")
+		req.OnStatus(i18n.T("💭 antigravity starting..."))
 	}
 	stderr, waitErr := runJSONLines(ctx, cmd, input, p.handle)
 
@@ -249,7 +230,7 @@ func (p *antigravityStream) step(ev *antigravityEvent) {
 	case s.Type == "tool" || len(s.Subagents.List) > 0:
 		p.tool(ev, sub)
 		if s.State == "DONE" {
-			p.say("TOOL_END:⚙ tool 완료, 다음 단계...")
+			p.say("TOOL_END:" + i18n.T("⚙ Tool done, next step..."))
 		}
 	}
 }
@@ -277,7 +258,7 @@ func (p *antigravityStream) tool(ev *antigravityEvent, sub bool) {
 
 	if len(s.Subagents.List) > 0 {
 		for _, a := range s.Subagents.List {
-			emitStep(p.onStatus, Step{Icon: "🧵", Target: "서브에이전트: " + firstOf(a.Role, a.Type), Sub: sub})
+			emitStep(p.onStatus, Step{Icon: "🧵", Target: i18n.T("Sub-agent: ") + firstOf(a.Role, a.Type), Sub: sub})
 		}
 		return
 	}

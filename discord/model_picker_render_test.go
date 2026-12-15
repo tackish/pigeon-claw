@@ -4,10 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/bwmarrin/discordgo"
-	"github.com/tackish/pigeon-claw/executor"
 	"github.com/tackish/pigeon-claw/prompt"
 	"github.com/tackish/pigeon-claw/provider"
 	"github.com/tackish/pigeon-claw/router"
@@ -17,25 +15,18 @@ import (
 // stubAgent is an agent provider that is never run.
 type stubAgent struct{ name string }
 
-func (a stubAgent) Name() string         { return a.name }
-func (a stubAgent) Model() string        { return "" }
-func (a stubAgent) SetModel(string)      {}
-func (a stubAgent) SupportsImages() bool { return false }
-func (a stubAgent) Send(context.Context, string, []provider.Message, []provider.Tool) (*provider.Response, error) {
-	return nil, nil
-}
-func (a stubAgent) SendWithStatus(context.Context, string, []provider.Message, []provider.Tool, provider.StatusCallback) (*provider.Response, error) {
-	return nil, nil
-}
+func (a stubAgent) Name() string    { return a.name }
+func (a stubAgent) Model() string   { return "" }
+func (a stubAgent) SetModel(string) {}
 func (a stubAgent) SendWithSession(context.Context, provider.SessionRequest) (*provider.Response, error) {
 	return nil, nil
 }
 
 func TestModelPickerShowsEachAgentsMapping(t *testing.T) {
-	store := session.NewStore(50, t.TempDir())
-	r := router.New([]provider.Provider{stubAgent{"claude-cli"}, stubAgent{"codex-cli"}}, []string{"claude-cli"},
-		store, prompt.NewBuilder("", ""), executor.New(time.Second, 1000), 5, 0)
-	h := NewHandler(r, nil, nil, "")
+	store := session.NewStore(t.TempDir())
+	r := router.New([]provider.Provider{stubAgent{"claude-cli"}, stubAgent{"codex-cli"}},
+		store, prompt.NewBuilder(""))
+	h := NewHandler(r, nil, nil)
 
 	sess := store.GetOrCreate("c1")
 	sess.SetAgentModel("codex-cli", "gpt-test", true)
@@ -63,10 +54,10 @@ func TestModelPickerShowsEachAgentsMapping(t *testing.T) {
 }
 
 func TestFooterSeparatesModelFromFolderAndSession(t *testing.T) {
-	store := session.NewStore(50, t.TempDir())
-	r := router.New([]provider.Provider{stubAgent{"claude-cli"}, stubAgent{"codex-cli"}}, []string{"claude-cli"},
-		store, prompt.NewBuilder("", ""), executor.New(time.Second, 1000), 5, 0)
-	h := NewHandler(r, nil, nil, "")
+	store := session.NewStore(t.TempDir())
+	r := router.New([]provider.Provider{stubAgent{"claude-cli"}, stubAgent{"codex-cli"}},
+		store, prompt.NewBuilder(""))
+	h := NewHandler(r, nil, nil)
 	sess := store.GetOrCreate("c1")
 	sess.SetAgentModel("claude-cli", "claude-opus-5-5[1m]", true)
 	sess.SetLastDir("/work/a")
@@ -91,10 +82,10 @@ func TestFooterSeparatesModelFromFolderAndSession(t *testing.T) {
 }
 
 func TestAlternativePrefersKnownUsage(t *testing.T) {
-	store := session.NewStore(50, t.TempDir())
+	store := session.NewStore(t.TempDir())
 	r := router.New([]provider.Provider{stubAgent{"claude-cli"}, stubAgent{"codex-cli"}, stubAgent{"antigravity-cli"}},
-		[]string{"claude-cli"}, store, prompt.NewBuilder("", ""), executor.New(time.Second, 1000), 5, 0)
-	h := NewHandler(r, nil, nil, "")
+		store, prompt.NewBuilder(""))
+	h := NewHandler(r, nil, nil)
 	h.usage.record("claude-cli", []provider.RateLimit{{Window: "7d", UsedPercent: 84}}, true)
 
 	// Nothing known about the others: either is a guess, but offer one.

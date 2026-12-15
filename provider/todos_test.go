@@ -41,7 +41,7 @@ func TestCodexTodoListIsReported(t *testing.T) {
 }
 
 func TestTodoWriteFromClaudeStream(t *testing.T) {
-	c := NewClaudeCLI("test-model", "")
+	c := NewClaudeCLI("test-model")
 	var todos []Todo
 	onStatus := func(s string) {
 		if t, ok := DecodeTodos(s); ok {

@@ -60,3 +60,12 @@ func TestSetValueReplacesOrAppends(t *testing.T) {
 		t.Fatalf("file:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+func TestUnusedKeysNamesLeftovers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	os.WriteFile(path, []byte("DISCORD_TOKEN=x\n# PROVIDER_PRIORITY=claude\nPROVIDER_PRIORITY=claude-cli\nALLOWED_CHANNELS=1\nOLLAMA_MODEL=llama3\n"), 0o600)
+	got := UnusedKeys(path)
+	if len(got) != 2 || got[0] != "PROVIDER_PRIORITY" || got[1] != "OLLAMA_MODEL" {
+		t.Fatalf("want the two leftover keys, got %q", got)
+	}
+}

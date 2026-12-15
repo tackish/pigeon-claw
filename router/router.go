@@ -9,11 +9,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tackish/pigeon-claw/executor"
+	"github.com/tackish/pigeon-claw/i18n"
 	"github.com/tackish/pigeon-claw/prompt"
 	"github.com/tackish/pigeon-claw/provider"
 	"github.com/tackish/pigeon-claw/session"
-	"github.com/tackish/pigeon-claw/tools"
 )
 
 // ToolUse re-exports the provider's per-tool call count so callers of the
@@ -22,7 +21,6 @@ type ToolUse = provider.ToolUse
 
 type HandleResult struct {
 	Text        string
-	ImageData   []byte
 	TotalTokens int
 	Provider    string
 	ToolsUsed   int
@@ -31,16 +29,12 @@ type HandleResult struct {
 	ToolsRun []ToolUse
 	// Model that answered — reported by the provider when it knows, else
 	// the provider's configured model.
-	Model      string
-	IsFallback bool
+	Model string
 	// Limits is the answering agent's subscription usage, if reported.
 	Limits []provider.RateLimit
 	// Files to post with the reply: what the agent put in the channel's
 	// outbox, and images its reply names that the run created.
 	Files []string
-	// NeedsSession names the failover agent the request stopped at: the
-	// channel hasn't chosen its session yet, and the user is asked first.
-	NeedsSession string
 	// BusySession names the agent whose session another program has open;
 	// the request stops there rather than quietly going to another agent.
 	BusySession string
@@ -69,18 +63,11 @@ type DebugInfo struct {
 }
 
 type Router struct {
-	// providers holds every usable provider: the PROVIDER_PRIORITY chain
-	// first, then agents that are only offered for switching.
+	// providers holds every installed agent; the first is the default.
 	providers []provider.Provider
-	// failover names the providers tried, in order, for a channel that has
-	// not picked an agent. A channel that has picked one gets only that one.
-	failover []string
 
 	sessions      *session.Store
 	promptBuilder *prompt.Builder
-	executor      *executor.Executor
-	maxIterations int
-	timeout       time.Duration
 
 	debugMu   sync.Mutex
 	debugInfo map[string]*DebugInfo // per channel
@@ -88,21 +75,13 @@ type Router struct {
 
 func New(
 	providers []provider.Provider,
-	failover []string,
 	sessions *session.Store,
 	promptBuilder *prompt.Builder,
-	exec *executor.Executor,
-	maxIterations int,
-	timeout time.Duration,
 ) *Router {
 	return &Router{
 		providers:     providers,
-		failover:      failover,
 		sessions:      sessions,
 		promptBuilder: promptBuilder,
-		executor:      exec,
-		maxIterations: maxIterations,
-		timeout:       timeout,
 		debugInfo:     make(map[string]*DebugInfo),
 	}
 }
@@ -110,87 +89,48 @@ func New(
 func (r *Router) HandleWithAttachments(ctx context.Context, channelID, content string, attachments []provider.ContentPart, onStatus provider.StatusCallback) *HandleResult {
 	sess := r.sessions.GetOrCreate(channelID)
 
-	msg := provider.Message{Role: provider.RoleUser, Content: content}
-	if len(attachments) > 0 {
-		// Build multimodal message: text + images
-		parts := []provider.ContentPart{}
-		if content != "" {
-			parts = append(parts, provider.ContentPart{Type: provider.ContentText, Text: content})
-		}
-		parts = append(parts, attachments...)
-		msg.Parts = parts
-	}
-	sess.Append(msg)
 	logText := content
 	if n := countImages(attachments); n > 0 {
-		logText = fmt.Sprintf("%s\n[이미지 %d장 첨부]", content, n)
+		logText = fmt.Sprintf("%s\n[%d image(s) attached]", content, n)
 	}
 	userSeq := sess.Record(provider.RoleUser, "", "", logText)
 
 	r.trackRequest(channelID, content)
 
-	var failures []Failure
-	for i, p := range r.orderFor(sess) {
-		if i > 0 && r.picked(sess) {
-			break // the user picked an agent while this was running
-		}
-		if i > 0 && r.needsSessionChoice(sess, p) {
-			slog.Info("failover waits for a session choice", "channel", channelID, "agent", p.Name())
-			return &HandleResult{Error: true, NeedsSession: p.Name()}
-		}
-		slog.Info("trying provider", "provider", p.Name(), "attempt", i+1)
+	p := r.agent(sess)
+	if p == nil {
+		return &HandleResult{Error: true}
+	}
+	slog.Info("agent request", "agent", p.Name())
 
-		var result *HandleResult
-		var err error
-		if sa, ok := p.(provider.SessionAware); ok {
-			result, err = r.runAgent(ctx, sa, p, sess, userSeq, content, attachments, onStatus)
-		} else {
-			result, err = r.tryProvider(ctx, channelID, p, r.promptBuilder.BuildFor(false), tools.Definitions(), sess, i > 0, onStatus)
+	result, err := r.runAgent(ctx, p, sess, userSeq, content, attachments, onStatus)
+	if err != nil {
+		slog.Warn("agent failed", "agent", p.Name(), "error", err)
+		r.setDebug(channelID, p.Name(), err)
+		if ctx.Err() != nil {
+			return &HandleResult{Error: true} // cancelled by the user
 		}
-		if err != nil {
-			slog.Warn("provider failed", "provider", p.Name(), "error", err)
-			r.setDebug(channelID, p.Name(), err)
-			if ctx.Err() != nil {
-				// Cancelled by the user: don't hand the request on.
-				break
-			}
-			if errors.Is(err, provider.ErrSessionBusy) {
-				// Not the agent failing: the user has the session open
-				// elsewhere. Say so instead of answering from another agent.
-				return &HandleResult{Error: true, BusySession: p.Name()}
-			}
-			failures = append(failures, Failure{Agent: p.Name(), Err: err})
-			continue
+		if errors.Is(err, provider.ErrSessionBusy) {
+			// Not the agent failing: the user has the session open
+			// elsewhere. Say so.
+			return &HandleResult{Error: true, BusySession: p.Name()}
 		}
-
-		seq := sess.LastSeq()
-		if result.Text != "" {
-			seq = sess.Record(provider.RoleAssistant, p.Name(), result.Model, result.Text)
-		}
-		if _, ok := p.(provider.SessionAware); ok {
-			// The agent has now seen everything up to its own answer,
-			// including messages steered into the run.
-			if n, ok := sess.NativeSession(p.Name()); ok {
-				sess.SetNativeSession(p.Name(), n.ID, seq)
-			}
-		}
-
-		result.IsFallback = i > 0
-		sess.SetActiveProvider(p.Name())
-		r.trackComplete(channelID, result.TotalTokens)
-		return result
+		return &HandleResult{Error: true, Failures: []Failure{{Agent: p.Name(), Err: err}}}
 	}
 
-	return &HandleResult{Error: true, Failures: failures}
-}
+	seq := sess.LastSeq()
+	if result.Text != "" {
+		seq = sess.Record(provider.RoleAssistant, p.Name(), result.Model, result.Text)
+	}
+	// The agent has now seen everything up to its own answer, including
+	// messages steered into the run.
+	if n, ok := sess.NativeSession(p.Name()); ok {
+		sess.SetNativeSession(p.Name(), n.ID, seq)
+	}
 
-// needsSessionChoice: failing over to an agent that has saved sessions but
-// none chosen for this channel waits for the user to pick one (or a new
-// session) instead of silently starting fresh.
-func (r *Router) needsSessionChoice(sess *session.Session, p provider.Provider) bool {
-	_, agent := p.(provider.SessionAware)
-	_, lister := p.(provider.SessionLister)
-	return agent && lister && !sess.HasSlot(p.Name())
+	sess.SetActiveProvider(p.Name())
+	r.trackComplete(channelID, result.TotalTokens)
+	return result
 }
 
 func countImages(parts []provider.ContentPart) int {
@@ -224,7 +164,6 @@ func (r *Router) Steer(channelID, content string) bool {
 			continue
 		}
 		if st.Steer(n.ID, content) {
-			sess.Append(provider.Message{Role: provider.RoleUser, Content: content})
 			sess.Record(provider.RoleUser, "", "", content)
 			slog.Info("steered message into running session", "channel", channelID, "agent", p.Name(), "session_id", n.ID)
 			return true
@@ -256,174 +195,26 @@ func (r *Router) StopWorkers(ctx context.Context, channelID string) int {
 	return stopped
 }
 
-func (r *Router) tryProvider(
-	ctx context.Context,
-	channelID string,
-	p provider.Provider,
-	systemPrompt string,
-	toolDefs []provider.Tool,
-	sess *session.Session,
-	isFallback bool,
-	onStatus provider.StatusCallback,
-) (*HandleResult, error) {
-	var messages []provider.Message
-
-	if isFallback {
-		// Inject context summary for fallback providers
-		contextSummary := sess.ExportContext()
-		messages = []provider.Message{
-			{Role: provider.RoleUser, Content: contextSummary},
-		}
-	} else {
-		messages = sess.History()
-	}
-
-	var lastImageData []byte
-	totalTokens := 0
-	toolsUsed := 0
-
-	for iteration := 0; iteration < r.maxIterations; iteration++ {
-		ctx, cancel := r.withTimeout(ctx)
-		resp, err := p.SendWithStatus(ctx, systemPrompt, messages, toolDefs, onStatus)
-		cancel()
-
-		if err != nil {
-			return nil, fmt.Errorf("send failed: %w", err)
-		}
-
-		totalTokens += resp.Usage.TotalTokens
-		slog.Debug("token usage", "provider", p.Name(), "iteration", iteration,
-			"prompt", resp.Usage.PromptTokens, "output", resp.Usage.OutputTokens,
-			"total_this_call", resp.Usage.TotalTokens, "total_cumulative", totalTokens)
-
-		// No tool calls — final text response
-		if len(resp.ToolCalls) == 0 {
-			if resp.Content != "" {
-				sess.Append(provider.Message{Role: provider.RoleAssistant, Content: resp.Content})
-			}
-			model := modelUsed(resp, p)
-			slog.Info("request complete", "provider", p.Name(), "model", model,
-				"total_tokens", totalTokens, "tools_used", toolsUsed)
-			return &HandleResult{
-				Text:        resp.Content,
-				ImageData:   lastImageData,
-				TotalTokens: totalTokens,
-				Provider:    p.Name(),
-				ToolsUsed:   toolsUsed,
-				Model:       model,
-			}, nil
-		}
-
-		// Process tool calls
-		toolsUsed += len(resp.ToolCalls)
-
-		// First append the assistant message with tool calls info
-		toolCallSummary := resp.Content
-		if toolCallSummary == "" {
-			toolCallSummary = "[tool calls]"
-		}
-		sess.Append(provider.Message{Role: provider.RoleAssistant, Content: toolCallSummary})
-
-		// Add assistant message with tool calls to conversation
-		messages = append(messages, provider.Message{Role: provider.RoleAssistant, Content: toolCallSummary})
-
-		for _, tc := range resp.ToolCalls {
-			slog.Info("executing tool", "tool", tc.Name, "args", tc.Arguments)
-
-			result := r.executor.Execute(tc)
-
-			// Track screenshots for Discord upload
-			if tc.Name == "screenshot" && result.ImageData != nil {
-				lastImageData = result.ImageData
-
-				// For providers that support images, add as image content
-				if p.SupportsImages() {
-					sess.Append(provider.Message{
-						Role:       provider.RoleTool,
-						Content:    result.Output,
-						ToolCallID: tc.ID,
-						Parts: []provider.ContentPart{
-							{Type: provider.ContentImage, ImageData: result.ImageData, MimeType: "image/png"},
-						},
-					})
-					messages = append(messages, provider.Message{
-						Role:       provider.RoleTool,
-						Content:    result.Output,
-						ToolCallID: tc.ID,
-						Parts: []provider.ContentPart{
-							{Type: provider.ContentImage, ImageData: result.ImageData, MimeType: "image/png"},
-						},
-					})
-				} else {
-					sess.Append(provider.Message{
-						Role:       provider.RoleTool,
-						Content:    "[Screenshot taken and sent to Discord]",
-						ToolCallID: tc.ID,
-					})
-					messages = append(messages, provider.Message{
-						Role:       provider.RoleTool,
-						Content:    "[Screenshot taken and sent to Discord]",
-						ToolCallID: tc.ID,
-					})
-				}
-			} else {
-				sess.Append(provider.Message{
-					Role:       provider.RoleTool,
-					Content:    result.Output,
-					ToolCallID: tc.ID,
-				})
-				messages = append(messages, provider.Message{
-					Role:       provider.RoleTool,
-					Content:    result.Output,
-					ToolCallID: tc.ID,
-				})
-			}
-		}
-	}
-
-	return nil, fmt.Errorf("max tool iterations (%d) reached", r.maxIterations)
-}
-
-// orderFor returns the providers to try for a channel. A channel that has
-// picked its agent gets that agent and no other, whatever state it is in —
-// out of usage included: moving on is the user's call (!model, !handoff).
-// The PROVIDER_PRIORITY chain is for channels that never picked one.
-func (r *Router) orderFor(sess *session.Session) []provider.Provider {
-	byName := make(map[string]provider.Provider, len(r.providers))
+// agent is the provider a channel's request goes to: the agent the channel
+// picked, whatever state it is in — out of usage included: moving on is the
+// user's call (!model, !handoff) — or the default for a channel that never
+// picked one.
+func (r *Router) agent(sess *session.Session) provider.Provider {
+	name := sess.GetAgent()
 	for _, p := range r.providers {
-		byName[p.Name()] = p
-	}
-
-	var out []provider.Provider
-	seen := map[string]bool{}
-	add := func(name string) {
-		if p, ok := byName[name]; ok && !seen[name] {
-			seen[name] = true
-			out = append(out, p)
+		if p.Name() == name {
+			return p
 		}
 	}
-	if add(sess.GetAgent()); len(out) > 0 {
-		return out
+	if len(r.providers) > 0 {
+		return r.providers[0]
 	}
-	for _, name := range r.failover {
-		add(name)
-	}
-	if len(out) == 0 && len(r.providers) > 0 {
-		// No chain configured that is also built — use the first usable.
-		out = append(out, r.providers[0])
-	}
-	return out
+	return nil
 }
 
-// DefaultAgent is the provider a channel uses before it picks one.
+// DefaultAgent is the provider a channel uses before it picks one: the
+// first installed of Claude Code, Codex and Antigravity.
 func (r *Router) DefaultAgent() string {
-	for _, name := range r.failover {
-		for _, p := range r.providers {
-			if p.Name() == name {
-				return name
-			}
-		}
-	}
 	if len(r.providers) > 0 {
 		return r.providers[0].Name()
 	}
@@ -442,11 +233,6 @@ func (r *Router) picked(sess *session.Session) bool {
 	return false
 }
 
-// Picked reports whether the user chose channelID's agent.
-func (r *Router) Picked(channelID string) bool {
-	return r.picked(r.sessions.GetOrCreate(channelID))
-}
-
 // AgentFor is the provider the channel's next request goes to first.
 func (r *Router) AgentFor(channelID string) string {
 	if a := r.sessions.GetOrCreate(channelID).GetAgent(); a != "" {
@@ -457,25 +243,6 @@ func (r *Router) AgentFor(channelID string) string {
 		}
 	}
 	return r.DefaultAgent()
-}
-
-// InFailover reports whether name is part of the PROVIDER_PRIORITY chain.
-func (r *Router) InFailover(name string) bool {
-	for _, n := range r.failover {
-		if n == name {
-			return true
-		}
-	}
-	return false
-}
-
-// withTimeout wraps context with REQUEST_TIMEOUT, for API providers. Agent
-// runs have no time limit (see runAgent). 0 means no timeout.
-func (r *Router) withTimeout(parent context.Context) (context.Context, context.CancelFunc) {
-	if r.timeout <= 0 {
-		return context.WithCancel(parent)
-	}
-	return context.WithTimeout(parent, r.timeout)
 }
 
 func (r *Router) GetProviders() []provider.Provider {
@@ -512,7 +279,7 @@ func (r *Router) trackRequest(channelID, content string) {
 		r.debugInfo[channelID] = d
 	}
 	d.LastRequestAt = time.Now()
-	d.LastCompleteAt = time.Time{} // Reset so debug shows "처리 중" until complete
+	d.LastCompleteAt = time.Time{} // Reset so !status shows it running until complete
 	d.LastTokens = 0
 	d.LastRequestMsg = content
 	if len(d.LastRequestMsg) > 100 {
@@ -547,14 +314,13 @@ var (
 // The agent resumes its native session for this channel and gets the
 // user's message as typed. What other agents said is never added on its
 // own: a !handoff note is the one way across. (The exception is a channel
-// that never picked an agent and runs on the PROVIDER_PRIORITY chain, where
-// the next in line has to know what it is taking over.) The session is
+// that never picked an agent: when its default changes, the new default
+// has to know what it is taking over.) The session is
 // replaced only when the agent reports it no longer exists; cancels,
 // timeouts and failed runs keep it, so the next message continues the same
 // conversation.
 func (r *Router) runAgent(
 	parentCtx context.Context,
-	sa provider.SessionAware,
 	p provider.Provider,
 	sess *session.Session,
 	userSeq int,
@@ -564,14 +330,14 @@ func (r *Router) runAgent(
 ) (*HandleResult, error) {
 	name := p.Name()
 	req := provider.SessionRequest{
-		SystemPrompt: r.promptBuilder.BuildFor(true),
+		SystemPrompt: r.promptBuilder.Build(),
 		Images:       imageParts(attachments),
 		Model:        sess.ModelFor(name),
 		OnStatus:     onStatus,
 	}
 
 	native, resume := sess.NativeSession(name)
-	runDir := sessionDir(sa, sess, native, resume)
+	runDir := sessionDir(p, sess, native, resume)
 	req.Dir = runDir
 	req.SessionID = native.ID
 	if !resume {
@@ -602,20 +368,20 @@ func (r *Router) runAgent(
 	// sub-agents and background jobs included. Only !cancel stops it.
 	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
-	resp, err := sa.SendWithSession(ctx, req)
+	resp, err := p.SendWithSession(ctx, req)
 	// A run killed by a restart keeps the session for a few seconds while
 	// it shuts down; wait that out. Held for longer, it is open in
 	// another program and the caller says so.
 	for try := 0; errors.Is(err, provider.ErrSessionBusy) && try < busyRetries; try++ {
 		if onStatus != nil {
-			onStatus("⏳ 세션이 아직 다른 프로세스에 열려 있어 기다리는 중...")
+			onStatus(i18n.T("⏳ The session is still open in another process, waiting..."))
 		}
 		select {
 		case <-ctx.Done():
 			return nil, fmt.Errorf("%s: %w", name, ctx.Err())
 		case <-time.After(busyRetryDelay):
 		}
-		resp, err = sa.SendWithSession(ctx, req)
+		resp, err = p.SendWithSession(ctx, req)
 	}
 
 	if errors.Is(err, provider.ErrSessionNotFound) {
@@ -631,7 +397,7 @@ func (r *Router) runAgent(
 
 		ctx2, cancel2 := context.WithCancel(parentCtx)
 		defer cancel2()
-		resp, err = sa.SendWithSession(ctx2, req)
+		resp, err = p.SendWithSession(ctx2, req)
 	}
 
 	// Keep whatever session the run used, failed or not: the message was
@@ -649,9 +415,6 @@ func (r *Router) runAgent(
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 
-	if resp.Content != "" {
-		sess.Append(provider.Message{Role: provider.RoleAssistant, Content: resp.Content})
-	}
 	toolsUsed := 0
 	for _, t := range resp.ToolsRun {
 		toolsUsed += t.Count

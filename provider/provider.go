@@ -25,10 +25,8 @@ var ErrSessionBusy = errors.New("agent session is open in another program")
 type Role string
 
 const (
-	RoleSystem    Role = "system"
 	RoleUser      Role = "user"
 	RoleAssistant Role = "assistant"
-	RoleTool      Role = "tool"
 )
 
 type ContentType string
@@ -45,32 +43,6 @@ type ContentPart struct {
 	MimeType  string // e.g. "image/png"
 }
 
-type Message struct {
-	Role       Role
-	Content    string        // simple text content
-	Parts      []ContentPart // multimodal content (used when non-empty)
-	ToolCallID string        // for tool result messages
-}
-
-type Tool struct {
-	Name        string
-	Description string
-	Parameters  []ToolParameter
-}
-
-type ToolParameter struct {
-	Name        string
-	Type        string // "string", "integer", etc.
-	Description string
-	Required    bool
-}
-
-type ToolCall struct {
-	ID        string
-	Name      string
-	Arguments map[string]string
-}
-
 type TokenUsage struct {
 	PromptTokens int
 	OutputTokens int
@@ -85,11 +57,9 @@ type ToolUse struct {
 }
 
 type Response struct {
-	Content   string
-	ToolCalls []ToolCall
-	Usage     TokenUsage
-	// Tools the provider ran itself, in first-use order. Providers that
-	// execute tools on our side (see Executor) leave this empty.
+	Content string
+	Usage   TokenUsage
+	// Tools the agent ran, in first-use order.
 	ToolsRun []ToolUse
 	// Model that actually produced this response, when the provider
 	// reports one. It can differ from the configured model: nothing is
@@ -107,13 +77,14 @@ type Response struct {
 // StatusCallback is called during processing to report intermediate status
 type StatusCallback func(status string)
 
+// Provider is an agent CLI that keeps its own sessions on disk (Claude
+// Code, Codex, Antigravity). The router sends only the new message each
+// turn and lets the agent resume its native session.
 type Provider interface {
 	Name() string
 	Model() string
 	SetModel(model string)
-	Send(ctx context.Context, systemPrompt string, messages []Message, tools []Tool) (*Response, error)
-	SendWithStatus(ctx context.Context, systemPrompt string, messages []Message, tools []Tool, onStatus StatusCallback) (*Response, error)
-	SupportsImages() bool
+	SendWithSession(ctx context.Context, req SessionRequest) (*Response, error)
 }
 
 // SessionRequest is one turn sent to an agent that keeps its own
@@ -140,13 +111,6 @@ type SessionRequest struct {
 	KeepPrompt bool
 	// Env is added to the agent's environment (e.g. PIGEON_OUTBOX).
 	Env []string
-}
-
-// SessionAware is an optional interface for agents that persist their
-// own sessions. The router sends only the new message each turn and lets
-// the agent resume its native session, instead of replaying history.
-type SessionAware interface {
-	SendWithSession(ctx context.Context, req SessionRequest) (*Response, error)
 }
 
 // ModelInfo is one entry an agent offers in the model picker.

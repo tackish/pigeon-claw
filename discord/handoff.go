@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/tackish/pigeon-claw/i18n"
 	"github.com/tackish/pigeon-claw/provider"
 )
 
@@ -26,8 +27,7 @@ import (
 // channel asks first, as the note goes to the session picked.
 
 const (
-	modeHandoff  = "handoff"
-	modeFailover = "failover" // spec carries the failed message's ID
+	modeHandoff = "handoff"
 
 	// targetSelectPrefix: "target:<mode>:<agent>:<model spec>".
 	targetSelectPrefix = "target:"
@@ -101,30 +101,19 @@ func (h *Handler) needsSessionChoice(channelID, agent string) bool {
 func (h *Handler) sessionChoice(channelID, mode, agent, spec string) *discordgo.MessageSend {
 	dir := h.router.StartDir(channelID, agent)
 	options := append([]discordgo.SelectMenuOption{{
-		Label:       "새 세션으로 시작",
+		Label:       i18n.T("Start a new session"),
 		Value:       newSessionValue,
-		Description: truncate("지금 작업하던 폴더("+shortPath(dir)+")에서 새로 시작", 100),
+		Description: truncate(i18n.F("Start fresh in the current folder (%s)", shortPath(dir)), 100),
 	}}, h.savedSessionOptions(channelID, agent, dir, maxMenuOptions-1)...)
 
-	var content string
-	switch mode {
-	case modeFailover:
-		reason := ""
-		if d := h.router.GetDebug(channelID); d != nil && d.LastError != "" {
-			reason = " (" + truncate(d.LastError, 150) + ")"
-		}
-		content = fmt.Sprintf("⚠️ **%s** 실패%s.\n%s로 넘기려는데 이 채널에 %s 세션이 정해지지 않았습니다. 고르면 이 메시지를 %s로 다시 실행합니다.",
-			agentLabel(h.router.AgentFor(channelID)), reason, agentLabel(agent), agentLabel(agent), agentLabel(agent))
-	default: // modeHandoff
-		content = fmt.Sprintf("**%s** — 이 채널에 %s 세션이 아직 없습니다. 기존 세션을 이어갈까요, 새로 시작할까요?\n-# 고르면 바로 인계합니다.",
-			agentLabel(agent), agentLabel(agent))
-	}
+	content := i18n.F("**%s** — this channel has no %s session yet. Continue an existing one, or start a new one?\n-# The handoff starts as soon as you pick.",
+		agentLabel(agent), agentLabel(agent))
 	return &discordgo.MessageSend{
 		Content: content,
 		Components: []discordgo.MessageComponent{discordgo.ActionsRow{Components: []discordgo.MessageComponent{
 			discordgo.SelectMenu{
 				CustomID:    strings.Join([]string{"target", mode, agent, spec}, ":"),
-				Placeholder: agentLabel(agent) + " 세션 선택",
+				Placeholder: i18n.F("Pick a %s session", agentLabel(agent)),
 				Options:     options,
 			},
 		}}},
@@ -141,12 +130,12 @@ func (h *Handler) requestHandoff(s *discordgo.Session, channelID, arg string) {
 		return
 	}
 	if strings.ContainsAny(arg, " \t") {
-		s.ChannelMessageSend(channelID, "-# 사용법: `!handoff <넘길 모델>` — 예: `!handoff gpt-5.5`, `!handoff codex`. 인자 없이 쓰면 목록에서 고릅니다.")
+		s.ChannelMessageSend(channelID, "-# "+i18n.T("Usage: `!handoff <model>` — e.g. `!handoff gpt-5.5`, `!handoff codex`. Without one, pick from a list."))
 		return
 	}
 	agent, model, setModel := h.resolveModelTarget(channelID, arg)
 	if agent == "" {
-		s.ChannelMessageSend(channelID, fmt.Sprintf("-# `%s` 모델을 쓰는 에이전트를 찾지 못했습니다. `!handoff`로 목록에서 고르세요.", arg))
+		s.ChannelMessageSend(channelID, "-# "+i18n.F("No agent runs a model `%s`. Pick from the list with `!handoff`.", arg))
 		return
 	}
 	if agent == h.router.AgentFor(channelID) {
@@ -156,7 +145,7 @@ func (h *Handler) requestHandoff(s *discordgo.Session, channelID, arg string) {
 			s.ChannelMessageSend(channelID, "-# "+err.Error())
 			return
 		}
-		s.ChannelMessageSend(channelID, "-# "+text+" — 같은 에이전트라 인계 없이 같은 세션에서 모델만 바꿨습니다")
+		s.ChannelMessageSend(channelID, "-# "+text+i18n.T(" — same agent, so only the model changed, in the same session"))
 		return
 	}
 	h.startHandoff(s, channelID, agent, modelSpec(model, setModel), nil)
@@ -187,7 +176,7 @@ func (h *Handler) startHandoff(s *discordgo.Session, channelID, agent, spec stri
 	}
 	if i != nil {
 		model, setModel := parseModelSpec(spec)
-		h.respondToComponent(s, i, h.handoffRoute(channelID, agent, model, setModel)+" 인계를 시작합니다")
+		h.respondToComponent(s, i, i18n.F("Starting the handoff %s", h.handoffRoute(channelID, agent, model, setModel)))
 	}
 	h.queueHandoff(s, channelID, agent, spec)
 }
@@ -201,11 +190,9 @@ func (h *Handler) resolveModelTarget(channelID, arg string) (agent, model string
 	current := h.router.AgentFor(channelID)
 	for _, p := range h.router.GetProviders() {
 		if p.Name() == resolveAgent(strings.ToLower(arg)) {
-			return p.Name(), "", false // an API provider too: startHandoff says why not
+			return p.Name(), "", false
 		}
-		if isAgent(p) {
-			agents = append(agents, p)
-		}
+		agents = append(agents, p)
 	}
 	sort.SliceStable(agents, func(i, j int) bool {
 		return agents[j].Name() == current && agents[i].Name() != current
@@ -267,7 +254,7 @@ func (h *Handler) handoffPicker(channelID string) *discordgo.MessageSend {
 	current := h.router.AgentFor(channelID)
 	var rows []discordgo.MessageComponent
 	for _, p := range h.router.GetProviders() {
-		if !isAgent(p) || p.Name() == current || len(rows) >= 5 {
+		if p.Name() == current || len(rows) >= 5 {
 			continue
 		}
 		model := h.channelModel(channelID, p)
@@ -275,7 +262,7 @@ func (h *Handler) handoffPicker(channelID string) *discordgo.MessageSend {
 		options := []discordgo.SelectMenuOption{{
 			Label:       truncate(modelLabel(p, model), 100),
 			Value:       "-",
-			Description: "이 채널에서 " + agentLabel(p.Name()) + "에 쓰던 모델 그대로",
+			Description: i18n.F("The model this channel uses on %s", agentLabel(p.Name())),
 		}}
 		for _, c := range choices {
 			if len(options) >= maxMenuOptions {
@@ -285,22 +272,22 @@ func (h *Handler) handoffPicker(channelID string) *discordgo.MessageSend {
 				continue
 			}
 			options = append(options, discordgo.SelectMenuOption{
-				Label: c.Name, Value: c.ID, Description: truncate(c.Desc, 100),
+				Label: c.Name, Value: c.ID, Description: truncate(i18n.T(c.Desc), 100),
 			})
 		}
 		rows = append(rows, discordgo.ActionsRow{Components: []discordgo.MessageComponent{
 			discordgo.SelectMenu{
 				CustomID:    handoffSelectPrefix + p.Name(),
-				Placeholder: agentLabel(p.Name()) + "로 인계…",
+				Placeholder: i18n.F("Hand over to %s…", agentLabel(p.Name())),
 				Options:     options,
 			},
 		}})
 	}
 	if len(rows) == 0 {
-		return &discordgo.MessageSend{Content: "-# 인계할 다른 에이전트가 없습니다."}
+		return &discordgo.MessageSend{Content: "-# " + i18n.T("There is no other agent to hand over to.")}
 	}
-	content := fmt.Sprintf("**인계** — 지금 **%s** · `%s`\n"+
-		"-# 넘길 모델을 고르면 지금 에이전트가 인계 노트를 쓰고 전환합니다. 노트는 다음 메시지와 함께 전달됩니다.",
+	content := i18n.F("**Handoff** — now **%s** · `%s`\n"+
+		"-# Pick the model to hand over to: the current agent writes a handoff note, then the channel switches. The note goes with your next message.",
 		agentLabel(current), h.agentModelName(channelID, current, "", false))
 	return &discordgo.MessageSend{Content: content, Components: rows}
 }
@@ -312,7 +299,7 @@ func (h *Handler) handleHandoffSelect(s *discordgo.Session, i *discordgo.Interac
 		return false
 	}
 	if len(data.Values) == 0 {
-		h.respondToComponent(s, i, "선택된 모델이 없습니다.")
+		h.respondToComponent(s, i, i18n.T("No model picked."))
 		return true
 	}
 	agent := strings.TrimPrefix(data.CustomID, handoffSelectPrefix)
@@ -325,16 +312,13 @@ func (h *Handler) handleHandoffSelect(s *discordgo.Session, i *discordgo.Interac
 func (h *Handler) checkHandoffTarget(channelID, agent string) string {
 	for _, p := range h.router.GetProviders() {
 		if p.Name() == agent {
-			if !isAgent(p) {
-				return fmt.Sprintf("%s는 세션이 없는 API provider라 인계할 수 없습니다. `!model`로 전환하세요.", agent)
-			}
 			if h.router.AgentFor(channelID) == agent {
-				return fmt.Sprintf("이미 %s를 쓰고 있습니다.", agentLabel(agent))
+				return i18n.F("Already using %s.", agentLabel(agent))
 			}
 			return ""
 		}
 	}
-	return fmt.Sprintf(h.msgs.ProviderNotFound, agent)
+	return i18n.F("Agent '%s' not found.", agent)
 }
 
 // queueHandoff runs the handoff through the channel queue, so it never
@@ -362,13 +346,13 @@ func (h *Handler) runHandoff(s *discordgo.Session, m *discordgo.MessageCreate) {
 	defer cancel()
 	h.cancelFuncs.Store(channelID, cancel)
 	defer h.cancelFuncs.Delete(channelID)
-	h.activeRequests.Store(channelID, "인계 노트 작성")
+	h.activeRequests.Store(channelID, i18n.T("writing a handoff note"))
 	defer h.activeRequests.Delete(channelID)
 	stopTyping := h.startTyping(ctx, s, channelID)
 	defer stopTyping()
 
 	route := h.handoffRoute(channelID, agent, model, setModel)
-	status, _ := s.ChannelMessageSend(channelID, "-# 📝 인계 노트 작성 중... "+route)
+	status, _ := s.ChannelMessageSend(channelID, "-# "+i18n.F("📝 Writing the handoff note... %s", route))
 	if status != nil {
 		defer s.ChannelMessageDelete(channelID, status.ID)
 	}
@@ -376,7 +360,7 @@ func (h *Handler) runHandoff(s *discordgo.Session, m *discordgo.MessageCreate) {
 	res, err := h.router.WriteHandoff(ctx, channelID, agent, nil)
 	if err != nil {
 		if ctx.Err() != nil {
-			s.ChannelMessageSend(channelID, "-# 🛑 인계를 취소했습니다. 전환하지 않았습니다.")
+			s.ChannelMessageSend(channelID, "-# "+i18n.T("🛑 Handoff cancelled. The channel did not switch."))
 			return
 		}
 		s.ChannelMessageSend(channelID, "-# ⚠️ "+err.Error())
@@ -399,12 +383,12 @@ func (h *Handler) runHandoff(s *discordgo.Session, m *discordgo.MessageCreate) {
 	var text string
 	switch {
 	case res.Note == "":
-		text = fmt.Sprintf("-# %s — 넘길 대화가 없어 그냥 전환했습니다.", route)
+		text = "-# " + i18n.F("%s — nothing to hand over, so it just switched.", route)
 	case res.FellBack:
-		text = fmt.Sprintf("-# 📝 %s — ⚠️ %s가 노트를 쓰지 못해(%s) 대화 기록으로 대신 인계합니다. 다음 메시지와 함께 전달됩니다.",
+		text = "-# " + i18n.F("📝 %s — ⚠️ %s could not write a note (%s), so the conversation log goes over instead, with your next message.",
 			route, agentLabel(res.From), truncate(fmt.Sprint(res.Reason), 120))
 	default:
-		text = fmt.Sprintf("-# 📝 %s — 인계 노트를 다음 메시지와 함께 전달합니다.", route)
+		text = "-# " + i18n.F("📝 %s — the handoff note goes with your next message.", route)
 	}
 	send := &discordgo.MessageSend{Content: text}
 	if res.Note != "" {
@@ -440,7 +424,7 @@ func (h *Handler) agentModel(channelID, agent string) string {
 }
 
 // handleTargetSelect applies the "existing or new session?" answer, then
-// carries on with the handoff or failover that asked.
+// carries on with the handoff that asked.
 func (h *Handler) handleTargetSelect(s *discordgo.Session, i *discordgo.InteractionCreate) bool {
 	data := i.MessageComponentData()
 	if !strings.HasPrefix(data.CustomID, targetSelectPrefix) {
@@ -448,18 +432,18 @@ func (h *Handler) handleTargetSelect(s *discordgo.Session, i *discordgo.Interact
 	}
 	parts := strings.SplitN(data.CustomID, ":", 4)
 	if len(parts) != 4 || len(data.Values) == 0 {
-		h.respondToComponent(s, i, "잘못된 선택입니다.")
+		h.respondToComponent(s, i, i18n.T("Invalid choice."))
 		return true
 	}
 	mode, agent, spec := parts[1], parts[2], parts[3]
-	if mode != modeHandoff && mode != modeFailover {
-		h.respondToComponent(s, i, "지난 메뉴입니다. `!model`을 다시 여세요.")
+	if mode != modeHandoff {
+		h.respondToComponent(s, i, i18n.T("That menu is out of date. Open `!model` again."))
 		return true
 	}
 	channelID := i.ChannelID
 	sess := h.router.GetSessions().GetOrCreate(channelID)
 
-	picked := "새 세션"
+	picked := i18n.T("a new session")
 	moved := ""
 	if id := data.Values[0]; id != newSessionValue {
 		var info provider.SessionInfo
@@ -467,35 +451,14 @@ func (h *Handler) handleTargetSelect(s *discordgo.Session, i *discordgo.Interact
 			info = v.(offeredSession).info
 		}
 		moved = h.attachSession(channelID, agent, id, info.Cwd)
-		picked = "세션 `" + truncate(orDefault(info.Title, id), 60) + "`"
+		picked = i18n.F("session `%s`", truncate(orDefault(info.Title, id), 60))
 	} else {
 		// Settles the slot, so the question isn't asked again.
 		sess.MarkSwitched(agent)
 	}
 
-	if mode == modeFailover {
-		// Failover carries the conversation: the agent gets the whole
-		// channel log with the retried message.
-		sess.SetSynced(agent, 0)
-		v, ok := h.failoverPending.LoadAndDelete(spec)
-		if !ok {
-			h.respondToComponent(s, i, agentLabel(agent)+" 칸을 "+picked+"로 정했습니다. 원래 메시지는 다시 보내주세요."+moved)
-			return true
-		}
-		info := v.(*retryInfo)
-		h.respondToComponent(s, i, agentLabel(agent)+" 칸을 "+picked+"로 정하고 메시지를 다시 실행합니다"+moved)
-		h.dispatch(s, &discordgo.MessageCreate{Message: &discordgo.Message{
-			ID:          spec,
-			ChannelID:   channelID,
-			Content:     info.content,
-			Author:      &discordgo.User{ID: interactionUser(i)},
-			Attachments: info.attachments,
-		}}, false)
-		return true
-	}
-
 	model, setModel := parseModelSpec(spec)
-	h.respondToComponent(s, i, fmt.Sprintf("%s 인계를 시작합니다 (%s)%s", h.handoffRoute(channelID, agent, model, setModel), picked, moved))
+	h.respondToComponent(s, i, i18n.F("Starting the handoff %s (%s)", h.handoffRoute(channelID, agent, model, setModel), picked)+moved)
 	h.queueHandoff(s, channelID, agent, spec)
 	return true
 }

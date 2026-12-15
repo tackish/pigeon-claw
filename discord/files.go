@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/tackish/pigeon-claw/i18n"
 )
 
 const (
@@ -78,7 +79,7 @@ func (h *Handler) postFiles(s *discordgo.Session, channelID string, paths []stri
 		posted += end - i
 	}
 	if len(skipped) > 0 && !quiet {
-		s.ChannelMessageSend(channelID, "-# ⚠️ 10MB를 넘어 올리지 못한 파일: "+strings.Join(skipped, ", "))
+		s.ChannelMessageSend(channelID, "-# "+i18n.T("⚠️ Over 10MB, not posted: ")+strings.Join(skipped, ", "))
 	}
 	return posted
 }

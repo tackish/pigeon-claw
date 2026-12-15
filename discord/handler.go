@@ -1,7 +1,6 @@
 package discord
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -50,7 +49,6 @@ type Handler struct {
 	mu              sync.RWMutex
 	allowedChannels map[string]bool
 	mentionChannels map[string]bool
-	msgs            i18n.Messages
 
 	// Gateway redeliveries are dropped here — see eventDedupe.
 	dedupe *eventDedupe
@@ -61,8 +59,6 @@ type Handler struct {
 	offered sync.Map
 	// Open folder pickers, by message ID.
 	folders folderBrowses
-	// Requests whose failover waits for a session choice, by message ID.
-	failoverPending sync.Map
 
 	// Shutdown bookkeeping — see restart.go.
 	stopping atomic.Bool
@@ -93,7 +89,7 @@ func (h *Handler) channelPolicy(channelID string) (allowed, mentionOnly, serves 
 	return allowed, mentionOnly, serves
 }
 
-func NewHandler(r *router.Router, allowedChannels, mentionChannels []string, language string) *Handler {
+func NewHandler(r *router.Router, allowedChannels, mentionChannels []string) *Handler {
 	allowed := make(map[string]bool)
 	for _, ch := range allowedChannels {
 		allowed[ch] = true
@@ -106,7 +102,6 @@ func NewHandler(r *router.Router, allowedChannels, mentionChannels []string, lan
 		router:          r,
 		allowedChannels: allowed,
 		mentionChannels: mention,
-		msgs:            i18n.Get(language),
 		dedupe:          newEventDedupe(5 * time.Minute),
 	}
 }
@@ -188,8 +183,8 @@ func (h *Handler) dispatch(s *discordgo.Session, m *discordgo.MessageCreate, all
 		s.MessageReactionAdd(m.ChannelID, m.ID, "📥")
 		return
 	case rejected:
-		s.ChannelMessageSend(m.ChannelID, fmt.Sprintf(
-			"-# ⚠️ 대기열이 가득 찼습니다 (%d개). 현재 요청이 끝난 뒤 다시 보내주세요.", maxQueuedPerChannel))
+		s.ChannelMessageSend(m.ChannelID, "-# "+i18n.F(
+			"⚠️ The queue is full (%d). Send it again once the current request is done.", maxQueuedPerChannel))
 		return
 	}
 
@@ -212,7 +207,7 @@ func (h *Handler) runGuarded(s *discordgo.Session, m *discordgo.MessageCreate) {
 	defer func() {
 		if r := recover(); r != nil {
 			slog.Error("request panicked", "channel", m.ChannelID, "panic", r, "stack", string(debug.Stack()))
-			s.ChannelMessageSend(m.ChannelID, "-# ❌ 내부 오류로 요청이 중단되었습니다. 로그를 확인하세요.")
+			s.ChannelMessageSend(m.ChannelID, "-# "+i18n.T("❌ The request stopped on an internal error. Check the log."))
 			s.MessageReactionAdd(m.ChannelID, m.ID, "💥")
 		}
 	}()
@@ -289,13 +284,13 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	// sub-agents. Called with statusMu held.
 	renderStatus := func() string {
 		elapsed := time.Since(startTime).Truncate(time.Second)
-		text := fmt.Sprintf("-# ⏳ %s 경과", elapsed)
+		text := "-# " + i18n.F("⏳ %s elapsed", elapsed)
 		if cliPID != "" {
 			text += fmt.Sprintf(" | %s", cliPID)
 		}
 		lines, hidden := steps.lines(liveSteps, true)
 		if hidden > 0 {
-			text += fmt.Sprintf("\n-# ⋯ 앞의 %d단계", hidden)
+			text += "\n-# " + i18n.F("⋯ %d earlier steps", hidden)
 		}
 		for _, l := range lines {
 			text += "\n-# " + l
@@ -309,13 +304,13 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 			case len(tasks) > 0:
 				// Sub-agents report on their own lines below.
 			case toolRunning && idle >= 10*time.Second:
-				text += fmt.Sprintf(" | 실행 중 %s", idle)
+				text += " | " + i18n.F("running %s", idle)
 			case !toolRunning && idle > 20*time.Second:
-				text += fmt.Sprintf(" | CLI 응답 대기 %s", idle)
+				text += " | " + i18n.F("waiting on the CLI %s", idle)
 			}
 			if idle > 10*time.Minute && len(tasks) == 0 {
 				// No time limit stops a run; say how to.
-				text += " — 멈춘 것 같으면 `!cancel`"
+				text += i18n.T(" — stuck? `!cancel`")
 			}
 		}
 		text += formatTodos(todos) + formatTasks(tasks)
@@ -323,7 +318,7 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	}
 
 	// Create initial status message
-	initMsg, err := s.ChannelMessageSend(m.ChannelID, fmt.Sprintf("-# ⏳ `%s` 처리 중...", preview))
+	initMsg, err := s.ChannelMessageSend(m.ChannelID, "-# "+i18n.F("⏳ Working on `%s`...", preview))
 	if err == nil {
 		statusMsgID = initMsg.ID
 	}
@@ -554,24 +549,13 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 		if h.stopping.Load() {
 			slog.Info("request interrupted by shutdown", "channel", m.ChannelID)
 			s.MessageReactionAdd(m.ChannelID, m.ID, "⏸️")
-			s.ChannelMessageSend(m.ChannelID, fmt.Sprintf(
-				"-# ⏸️ pigeon-claw 재시작으로 중단됨 (%s 진행) — 다시 켜지면 이어서 진행합니다",
+			s.ChannelMessageSend(m.ChannelID, "-# "+i18n.F(
+				"⏸️ Stopped by a pigeon-claw restart after %s — it picks up again when the bot is back",
 				time.Since(startTime).Truncate(time.Second)))
 			return
 		}
 		slog.Info("request cancelled by user", "channel", m.ChannelID)
 		s.MessageReactionAdd(m.ChannelID, m.ID, "🛑")
-		return
-	}
-
-	// Failover stopped at an agent whose session the channel hasn't
-	// chosen: ask, and rerun the message once the user picks.
-	if result.Error && result.NeedsSession != "" {
-		s.MessageReactionAdd(m.ChannelID, m.ID, "⏸️")
-		h.failoverPending.Store(m.ID, &retryInfo{channelID: m.ChannelID, content: m.Content, attachments: m.Attachments})
-		if _, err := s.ChannelMessageSendComplex(m.ChannelID, h.sessionChoice(m.ChannelID, modeFailover, result.NeedsSession, m.ID)); err != nil {
-			slog.Warn("failed to ask for a failover session", "error", err)
-		}
 		return
 	}
 
@@ -583,8 +567,8 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 			go h.refreshUsage(s, f.Agent) // often a limit: show where it stands
 		}
 		if a := result.BusySession; a != "" {
-			text = fmt.Sprintf("⚠️ 이 채널의 %s 세션이 다른 프로그램(%s 앱·VS Code·터미널 등)에서 열려 있어 이어갈 수 없습니다. "+
-				"거기서 그 대화를 닫고 🔄 를 누르거나, `!model`에서 다른 세션을 고르세요.",
+			text = i18n.F("⚠️ This channel's %s session is open in another program (the %s app, VS Code, a terminal…), so it can't continue. "+
+				"Close that conversation there and press 🔄, or pick another session in `!model`.",
 				agentLabel(a), agentLabel(a))
 		}
 		errMsg, _ := s.ChannelMessageSendComplex(m.ChannelID, &discordgo.MessageSend{Content: text, Components: buttons})
@@ -597,18 +581,6 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 			})
 		}
 		return
-	}
-
-	// Send screenshot image if present
-	if result.ImageData != nil {
-		s.ChannelMessageSendComplex(m.ChannelID, &discordgo.MessageSend{
-			Files: []*discordgo.File{
-				{
-					Name:   "screenshot.png",
-					Reader: bytes.NewReader(result.ImageData),
-				},
-			},
-		})
 	}
 
 	// Send text response — unless turn results were already streamed
@@ -633,7 +605,7 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 
 	// Close with what the request actually did — elapsed time, cost, and
 	// the tools that ran — so a reply never just stops.
-	delivered := streamed || result.Text != "" || result.ImageData != nil || sentFiles > 0
+	delivered := streamed || result.Text != "" || sentFiles > 0
 	// A long run gets a mention, so finishing reaches the user the way
 	// the desktop app's notification does.
 	notify := ""
@@ -647,10 +619,6 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 
 	// Status emoji based on what happened
 	switch {
-	case result.ImageData != nil:
-		s.MessageReactionAdd(m.ChannelID, m.ID, "📸") // screenshot
-	case result.IsFallback:
-		s.MessageReactionAdd(m.ChannelID, m.ID, "⚡") // fallback provider used
 	case result.ToolsUsed > 5:
 		s.MessageReactionAdd(m.ChannelID, m.ID, "🔧") // heavy tool use
 	case result.ToolsUsed > 0:
@@ -712,11 +680,11 @@ func (h *Handler) downloadAttachments(attachments []*discordgo.MessageAttachment
 
 // removedCommands says where the commands that are gone went.
 var removedCommands = map[string]string{
-	"!claude":  "에이전트와 모델은 `!model` 메뉴에서 고르세요.",
-	"!codex":   "에이전트와 모델은 `!model` 메뉴에서 고르세요.",
-	"!gemini":  "Gemini 모델은 `!model` 메뉴의 Antigravity에 있습니다.",
-	"!new":     "새 세션은 `!model` 맨 아래 세션 메뉴에서 시작하세요.",
-	"!session": "세션은 `!model` 맨 아래 세션 메뉴에서 고르세요.",
+	"!claude":  "Pick the agent and model in the `!model` menu.",
+	"!codex":   "Pick the agent and model in the `!model` menu.",
+	"!gemini":  "Gemini models are under Antigravity in the `!model` menu.",
+	"!new":     "Start a new session from the session menu at the bottom of `!model`.",
+	"!session": "Pick a session from the session menu at the bottom of `!model`.",
 }
 
 func (h *Handler) handleBuiltinCommand(s *discordgo.Session, m *discordgo.MessageCreate) bool {
@@ -724,12 +692,16 @@ func (h *Handler) handleBuiltinCommand(s *discordgo.Session, m *discordgo.Messag
 
 	switch {
 	case content == "!help":
-		s.ChannelMessageSend(m.ChannelID, h.msgs.Help)
+		s.ChannelMessageSend(m.ChannelID, helpText())
+		return true
+
+	case content == "!language" || strings.HasPrefix(content, "!language "):
+		s.ChannelMessageSend(m.ChannelID, "-# "+h.setLanguage(strings.TrimSpace(strings.TrimPrefix(content, "!language"))))
 		return true
 
 	case content == "!reset":
 		h.router.GetSessions().Reset(m.ChannelID)
-		s.ChannelMessageSend(m.ChannelID, h.msgs.SessionReset)
+		s.ChannelMessageSend(m.ChannelID, i18n.T("Session has been reset."))
 		return true
 
 	case content == "!update":
@@ -743,24 +715,24 @@ func (h *Handler) handleBuiltinCommand(s *discordgo.Session, m *discordgo.Messag
 		var parts []string
 		if cancel, ok := h.cancelFuncs.LoadAndDelete(m.ChannelID); ok {
 			cancel.(context.CancelFunc)()
-			parts = append(parts, "현재 요청을 취소했습니다.")
+			parts = append(parts, i18n.T("Cancelled the current request."))
 		}
 		if dropped > 0 {
-			parts = append(parts, fmt.Sprintf("대기 중이던 요청 %d개도 취소했습니다.", dropped))
+			parts = append(parts, i18n.F("Also cancelled %d queued requests.", dropped))
 		}
 		// Codex's workers live in its server, not in the request: a plain
 		// cancel stops the turn and leaves them working.
 		if content == "!cancel all" {
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			if n := h.router.StopWorkers(ctx, m.ChannelID); n > 0 {
-				parts = append(parts, fmt.Sprintf("서브에이전트 %d개도 멈췄습니다.", n))
+				parts = append(parts, i18n.F("Also stopped %d sub-agents.", n))
 			}
 			cancel()
 		} else if len(parts) > 0 && h.router.AgentFor(m.ChannelID) == "codex-cli" {
-			parts = append(parts, "진행 중이던 서브에이전트는 계속 돕니다 — 모두 멈추려면 `!cancel all`.")
+			parts = append(parts, i18n.T("Running sub-agents keep going — `!cancel all` stops them too."))
 		}
 		if len(parts) == 0 {
-			parts = append(parts, "처리 중인 요청이 없습니다.")
+			parts = append(parts, i18n.T("No request is running."))
 		}
 		s.ChannelMessageSend(m.ChannelID, "-# "+strings.Join(parts, " "))
 		return true
@@ -799,7 +771,7 @@ func (h *Handler) handleBuiltinCommand(s *discordgo.Session, m *discordgo.Messag
 
 	case removedCommands[strings.Fields(content + " x")[0]] != "":
 		// Answered here: let through, it would go to the agent as a request.
-		s.ChannelMessageSend(m.ChannelID, "-# 없어진 명령입니다. "+removedCommands[strings.Fields(content)[0]])
+		s.ChannelMessageSend(m.ChannelID, "-# "+i18n.T("That command is gone. ")+i18n.T(removedCommands[strings.Fields(content)[0]]))
 		return true
 	}
 
@@ -817,7 +789,7 @@ func (h *Handler) sendLongMessage(s *discordgo.Session, channelID, text string) 
 	// Very long output: upload as file
 	if len(text) > fileUploadThreshold {
 		s.ChannelMessageSendComplex(channelID, &discordgo.MessageSend{
-			Content: text[:maxDiscordMessage-50] + "\n\n" + h.msgs.SeeAttachment,
+			Content: text[:maxDiscordMessage-50] + "\n\n" + i18n.T("... (see the attached file for the rest)"),
 			Files: []*discordgo.File{
 				{
 					Name:   "response.txt",
@@ -1055,7 +1027,7 @@ func (h *Handler) OnInteraction(s *discordgo.Session, i *discordgo.InteractionCr
 	if i.Type == discordgo.InteractionModalSubmit {
 		if !h.handleFolderModal(s, i) {
 			slog.Warn("unhandled modal", "custom_id", i.ModalSubmitData().CustomID)
-			h.respondToComponent(s, i, "알 수 없는 동작입니다.")
+			h.respondToComponent(s, i, i18n.T("Unknown action."))
 		}
 		return
 	}
@@ -1067,7 +1039,7 @@ func (h *Handler) OnInteraction(s *discordgo.Session, i *discordgo.InteractionCr
 			// An unanswered interaction shows the user a red "This
 			// interaction failed", so answer even when we don't know it.
 			slog.Warn("unhandled component interaction", "custom_id", i.MessageComponentData().CustomID)
-			h.respondToComponent(s, i, "알 수 없는 동작입니다.")
+			h.respondToComponent(s, i, i18n.T("Unknown action."))
 		}
 		return
 	}

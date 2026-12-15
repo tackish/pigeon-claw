@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tackish/pigeon-claw/executor"
 	"github.com/tackish/pigeon-claw/prompt"
 	"github.com/tackish/pigeon-claw/provider"
 	"github.com/tackish/pigeon-claw/session"
@@ -33,16 +32,9 @@ func newFakeAgent(name string) *fakeAgent {
 	return &fakeAgent{name: name, known: map[string]bool{}}
 }
 
-func (f *fakeAgent) Name() string         { return f.name }
-func (f *fakeAgent) Model() string        { return "" }
-func (f *fakeAgent) SetModel(string)      {}
-func (f *fakeAgent) SupportsImages() bool { return true }
-func (f *fakeAgent) Send(context.Context, string, []provider.Message, []provider.Tool) (*provider.Response, error) {
-	return nil, errors.New("not used")
-}
-func (f *fakeAgent) SendWithStatus(context.Context, string, []provider.Message, []provider.Tool, provider.StatusCallback) (*provider.Response, error) {
-	return nil, errors.New("not used")
-}
+func (f *fakeAgent) Name() string    { return f.name }
+func (f *fakeAgent) Model() string   { return "" }
+func (f *fakeAgent) SetModel(string) {}
 
 func (f *fakeAgent) SendWithSession(ctx context.Context, req provider.SessionRequest) (*provider.Response, error) {
 	f.mu.Lock()
@@ -88,13 +80,13 @@ func (f *fakeAgent) calls() int {
 
 func newTestRouter(t *testing.T, agents ...*fakeAgent) (*Router, *session.Store) {
 	t.Helper()
-	store := session.NewStore(50, t.TempDir())
+	store := session.NewStore(t.TempDir())
 	var ps []provider.Provider
 	for _, a := range agents {
 		ps = append(ps, a)
 	}
-	r := New(ps, []string{agents[0].name}, store,
-		prompt.NewBuilder("", ""), executor.New(time.Second, 1000), 5, 0)
+	r := New(ps, store,
+		prompt.NewBuilder(""))
 	return r, store
 }
 
@@ -172,8 +164,8 @@ func TestPlainSwitchCarriesNoContext(t *testing.T) {
 	switchTo(sess, "codex-cli")
 	sess.SetAgentModel("codex-cli", "gpt-6-luna", true)
 	res := handle(r, "ch", "turn two on codex")
-	if res.Provider != "codex-cli" || res.IsFallback {
-		t.Fatalf("channel picked codex, but %s answered (fallback=%v)", res.Provider, res.IsFallback)
+	if res.Provider != "codex-cli" {
+		t.Fatalf("channel picked codex, but %s answered", res.Provider)
 	}
 	if req := codex.last(); req.SessionID != "" || req.Model != "gpt-6-luna" || req.Message != "turn two on codex" {
 		t.Fatalf("codex should start a bare session on the channel's model, got %+v", req)
@@ -260,13 +252,12 @@ func TestChannelsHaveTheirOwnAgentAndModel(t *testing.T) {
 }
 
 // Once the user picks an agent, only that one answers. It failing — out of
-// usage, say — is reported with the reason; no other agent steps in, even
-// one in PROVIDER_PRIORITY, and nothing is added to the next message.
+// usage, say — is reported with the reason; no other agent steps in, and
+// nothing is added to the next message.
 func TestAPickedAgentIsTheOnlyOneTried(t *testing.T) {
 	claude := newFakeAgent("claude-cli")
 	codex := newFakeAgent("codex-cli")
 	r, store := newTestRouter(t, claude, codex)
-	r.failover = []string{"claude-cli", "codex-cli"}
 
 	handle(r, "ch", "on claude")
 	switchTo(store.GetOrCreate("ch"), "codex-cli")
@@ -320,9 +311,9 @@ func (a *steerableAgent) Steer(_, message string) bool {
 func TestMessagesAfterASwitchDoNotReachTheOldRun(t *testing.T) {
 	claude := &steerableAgent{fakeAgent: newFakeAgent("claude-cli")}
 	codex := &steerableAgent{fakeAgent: newFakeAgent("codex-cli")}
-	store := session.NewStore(50, t.TempDir())
-	r := New([]provider.Provider{claude, codex}, []string{"claude-cli"}, store,
-		prompt.NewBuilder("", ""), executor.New(time.Second, 1000), 5, 0)
+	store := session.NewStore(t.TempDir())
+	r := New([]provider.Provider{claude, codex}, store,
+		prompt.NewBuilder(""))
 	handle(r, "ch", "long job")
 	if !r.Steer("ch", "also this") || len(claude.steered) != 1 {
 		t.Fatal("the running agent should take a follow-up")
@@ -415,41 +406,6 @@ func handle(r *Router, channelID, content string) *HandleResult {
 	return r.HandleWithAttachments(context.Background(), channelID, content, nil, nil)
 }
 
-// listingAgent is a fakeAgent whose saved sessions can be listed, so the
-// router must not fail over to it before the channel picks one.
-type listingAgent struct{ *fakeAgent }
-
-func (listingAgent) ListSessions(int) ([]provider.SessionInfo, error) { return nil, nil }
-
-func TestFailoverWaitsForASessionChoice(t *testing.T) {
-	claude := newFakeAgent("claude-cli")
-	codex := listingAgent{newFakeAgent("codex-cli")}
-	store := session.NewStore(50, t.TempDir())
-	r := New([]provider.Provider{claude, codex}, []string{"claude-cli", "codex-cli"}, store,
-		prompt.NewBuilder("", ""), executor.New(time.Second, 1000), 5, 0)
-
-	handle(r, "ch", "first")
-	claude.failNext = errors.New("rate limited")
-	res := handle(r, "ch", "second")
-	if !res.Error || res.NeedsSession != "codex-cli" || codex.calls() != 0 {
-		t.Fatalf("failover should stop and ask about codex, got %+v (codex calls %d)", res, codex.calls())
-	}
-
-	// The user picks "new session" for the failover: the slot is settled
-	// and the whole conversation goes with the retried message.
-	sess := store.GetOrCreate("ch")
-	sess.MarkSwitched("codex-cli")
-	sess.SetSynced("codex-cli", 0)
-	claude.failNext = errors.New("rate limited")
-	res = handle(r, "ch", "second")
-	if res.Provider != "codex-cli" || !res.IsFallback {
-		t.Fatalf("expected codex to take over, got %+v", res)
-	}
-	if msg := codex.last().Message; !strings.Contains(msg, "first") || !strings.Contains(msg, "claude-cli answer") {
-		t.Fatalf("codex should get the conversation:\n%s", msg)
-	}
-}
-
 // locatingAgent reads a session's folder from its own file, like the real
 // CLIs do.
 type locatingAgent struct {
@@ -464,9 +420,9 @@ func (a locatingAgent) SessionDir(id string) string { return a.dirs[id] }
 func TestSessionsRunInTheirOwnFolder(t *testing.T) {
 	claude := locatingAgent{newFakeAgent("claude-cli"), map[string]string{"users-own": "/repo/a"}}
 	codex := newFakeAgent("codex-cli")
-	store := session.NewStore(50, t.TempDir())
-	r := New([]provider.Provider{claude, codex}, []string{"claude-cli"}, store,
-		prompt.NewBuilder("", ""), executor.New(time.Second, 1000), 5, 0)
+	store := session.NewStore(t.TempDir())
+	r := New([]provider.Provider{claude, codex}, store,
+		prompt.NewBuilder(""))
 	claude.known["users-own"] = true
 	sess := store.GetOrCreate("ch")
 
@@ -499,7 +455,6 @@ func TestBusySessionDoesNotFailOver(t *testing.T) {
 	claude := newFakeAgent("claude-cli")
 	codex := newFakeAgent("codex-cli")
 	r, store := newTestRouter(t, claude, codex)
-	r.failover = []string{"claude-cli", "codex-cli"}
 	switchTo(store.GetOrCreate("ch"), "codex-cli")
 	handle(r, "ch", "first")
 

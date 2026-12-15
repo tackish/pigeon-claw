@@ -5,10 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/bwmarrin/discordgo"
-	"github.com/tackish/pigeon-claw/executor"
 	"github.com/tackish/pigeon-claw/prompt"
 	"github.com/tackish/pigeon-claw/provider"
 	"github.com/tackish/pigeon-claw/router"
@@ -17,8 +15,8 @@ import (
 
 func TestFailureReplyGivesTheReasonAndTheWaysOn(t *testing.T) {
 	r := router.New([]provider.Provider{stubAgent{"claude-cli"}, stubAgent{"codex-cli"}},
-		[]string{"claude-cli"}, session.NewStore(50, t.TempDir()), prompt.NewBuilder("", ""), executor.New(time.Second, 1000), 5, 0)
-	h := NewHandler(r, nil, nil, "")
+		session.NewStore(t.TempDir()), prompt.NewBuilder(""))
+	h := NewHandler(r, nil, nil)
 
 	err := fmt.Errorf("codex-cli: %w", fmt.Errorf("%w: You've hit your usage limit.\nTry again at 8:55 PM", provider.ErrRunFailed))
 	text, rows := h.failureReply([]router.Failure{{Agent: "codex-cli", Err: err}})
@@ -37,8 +35,8 @@ func TestFailureReplyGivesTheReasonAndTheWaysOn(t *testing.T) {
 	}
 
 	// A whole chain failed: every reason, and no single way on to offer.
-	text, rows = h.failureReply([]router.Failure{{Agent: "claude-cli", Err: errors.New("a")}, {Agent: "ollama", Err: errors.New("b")}})
-	if !strings.Contains(text, "**Claude Code** 응답 실패 — a") || !strings.Contains(text, "**Ollama** 응답 실패 — b") || rows != nil {
+	text, rows = h.failureReply([]router.Failure{{Agent: "claude-cli", Err: errors.New("a")}, {Agent: "antigravity-cli", Err: errors.New("b")}})
+	if !strings.Contains(text, "**Claude Code** 응답 실패 — a") || !strings.Contains(text, "**Antigravity** 응답 실패 — b") || rows != nil {
 		t.Fatalf("text = %q, rows = %v", text, rows)
 	}
 }

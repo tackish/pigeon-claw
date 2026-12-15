@@ -23,7 +23,7 @@ func streamJSONCmd(lines ...string) *exec.Cmd {
 }
 
 func TestExecuteCmdFailedRunReturnsError(t *testing.T) {
-	c := NewClaudeCLI("test-model", "")
+	c := NewClaudeCLI("test-model")
 	// A failed run omits the result field entirely.
 	cmd := streamJSONCmd(`{"type":"result","subtype":"error_max_turns","is_error":true}`)
 
@@ -37,7 +37,7 @@ func TestExecuteCmdFailedRunReturnsError(t *testing.T) {
 }
 
 func TestExecuteCmdEmptyResultDoesNotReportTurn(t *testing.T) {
-	c := NewClaudeCLI("test-model", "")
+	c := NewClaudeCLI("test-model")
 	stdin := &fakeStdin{}
 	ss := &steerSession{stdin: stdin}
 
@@ -60,7 +60,7 @@ func TestExecuteCmdEmptyResultDoesNotReportTurn(t *testing.T) {
 }
 
 func TestExecuteCmdDeliversResultText(t *testing.T) {
-	c := NewClaudeCLI("test-model", "")
+	c := NewClaudeCLI("test-model")
 	stdin := &fakeStdin{}
 	ss := &steerSession{stdin: stdin}
 
@@ -150,7 +150,7 @@ func TestSteerSessionShutdownIsIdempotent(t *testing.T) {
 }
 
 func TestClaudeCLISteerUnknownSession(t *testing.T) {
-	c := NewClaudeCLI("test-model", "")
+	c := NewClaudeCLI("test-model")
 	if c.Steer("no-such-session", "hello") {
 		t.Fatal("Steer should fail for unknown session")
 	}
@@ -184,8 +184,8 @@ func TestModelArgsOmittedWhenUnset(t *testing.T) {
 		t.Fatalf("no model configured should pass no flags, got %v", args)
 	}
 
-	args := (&ClaudeCLI{modelSetting: newModelSetting("opus"), fallback: "sonnet"}).modelArgs("")
-	want := []string{"--model", "opus", "--fallback-model", "sonnet"}
+	args := (&ClaudeCLI{modelSetting: newModelSetting("opus")}).modelArgs("")
+	want := []string{"--model", "opus"}
 	if strings.Join(args, " ") != strings.Join(want, " ") {
 		t.Fatalf("modelArgs = %v, want %v", args, want)
 	}
@@ -195,16 +195,10 @@ func TestModelArgsOmittedWhenUnset(t *testing.T) {
 	if strings.Join(args, " ") != "--model claude-haiku-5-5" {
 		t.Fatalf("per-request model args = %v", args)
 	}
-
-	// A fallback alone must not smuggle a model choice back in.
-	args = (&ClaudeCLI{fallback: "sonnet"}).modelArgs("")
-	if strings.Join(args, " ") != "--fallback-model sonnet" {
-		t.Fatalf("fallback-only args = %v", args)
-	}
 }
 
 func TestExecuteCmdReportsModelThatAnswered(t *testing.T) {
-	c := NewClaudeCLI("", "")
+	c := NewClaudeCLI("")
 	cmd := streamJSONCmd(
 		`{"type":"assistant","message":{"model":"claude-opus-4-8","content":[{"type":"text","text":"hi"}]}}`,
 		`{"type":"result","subtype":"success","result":"hi"}`,
@@ -222,7 +216,7 @@ func TestExecuteCmdReportsModelThatAnswered(t *testing.T) {
 // The /model picker changes the model from the Discord event goroutine while
 // a request may be building its argv on another. Run with -race.
 func TestSetModelIsSafeDuringRun(t *testing.T) {
-	c := NewClaudeCLI("claude-opus-5", "")
+	c := NewClaudeCLI("claude-opus-5")
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
@@ -246,7 +240,7 @@ func TestSetModelIsSafeDuringRun(t *testing.T) {
 // that starts a new session — not as an ordinary failed run, which keeps
 // the dead ID and fails every later message.
 func TestExecuteCmdMissingSessionIsSessionNotFound(t *testing.T) {
-	c := NewClaudeCLI("", "")
+	c := NewClaudeCLI("")
 	cmd := streamJSONCmd(`{"type":"result","subtype":"error_during_execution","is_error":true,"startup_failure_reason":"resume_target_not_found"}`)
 	_, err := c.executeCmd(context.Background(), cmd, nil, nil)
 	if !errors.Is(err, ErrSessionNotFound) {
@@ -268,7 +262,7 @@ func TestHugeLineDoesNotStopTheRun(t *testing.T) {
 	path := filepath.Join(dir, "stream.jsonl")
 	os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 
-	c := NewClaudeCLI("test-model", "")
+	c := NewClaudeCLI("test-model")
 	stdin := &fakeStdin{}
 	ss := &steerSession{stdin: stdin}
 	var posts []string

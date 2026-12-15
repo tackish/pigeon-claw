@@ -15,12 +15,13 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/tackish/pigeon-claw/i18n"
 )
 
 type ClaudeCLI struct {
 	modelSetting
-	models   modelCache
-	fallback string
+	models modelCache
 
 	steerMu  sync.Mutex
 	steering map[string]*steerSession // sessionID → live run accepting stdin input
@@ -29,8 +30,8 @@ type ClaudeCLI struct {
 // NewClaudeCLI builds the provider. An empty model means "whatever the CLI
 // is configured to run" — no --model flag is passed, so the choice follows
 // the user's Claude Code settings instead of being pinned here.
-func NewClaudeCLI(model, fallback string) *ClaudeCLI {
-	return &ClaudeCLI{modelSetting: newModelSetting(model), fallback: fallback, steering: make(map[string]*steerSession)}
+func NewClaudeCLI(model string) *ClaudeCLI {
+	return &ClaudeCLI{modelSetting: newModelSetting(model), steering: make(map[string]*steerSession)}
 }
 
 // steerSession tracks a live CLI run started with --input-format
@@ -127,9 +128,8 @@ func (c *ClaudeCLI) Steer(sessionID, message string) bool {
 	return ss.steer(message)
 }
 
-// modelArgs returns the model flags for a run. Both are omitted when unset:
-// passing no --model is what lets the CLI run its own configured model, and
-// pinning a fallback here would override that choice on the retry too.
+// modelArgs returns the model flag for a run. It is omitted when unset:
+// passing no --model is what lets the CLI run its own configured model.
 func (c *ClaudeCLI) modelArgs(model string) []string {
 	var args []string
 	if model == "" {
@@ -138,18 +138,10 @@ func (c *ClaudeCLI) modelArgs(model string) []string {
 	if model != "" {
 		args = append(args, "--model", model)
 	}
-	if c.fallback != "" {
-		args = append(args, "--fallback-model", c.fallback)
-	}
 	return args
 }
 
-func (c *ClaudeCLI) Name() string         { return "claude-cli" }
-func (c *ClaudeCLI) SupportsImages() bool { return true }
-
-func (c *ClaudeCLI) Send(ctx context.Context, systemPrompt string, messages []Message, tools []Tool) (*Response, error) {
-	return c.SendWithStatus(ctx, systemPrompt, messages, tools, nil)
-}
+func (c *ClaudeCLI) Name() string { return "claude-cli" }
 
 func (c *ClaudeCLI) SendWithSession(ctx context.Context, req SessionRequest) (*Response, error) {
 	claudeBin := findClaudeBin()
@@ -230,23 +222,6 @@ func (c *ClaudeCLI) SendWithSession(ctx context.Context, req SessionRequest) (*R
 	}
 	resp.SessionID = sessionID
 	return resp, err
-}
-
-func (c *ClaudeCLI) SendWithStatus(ctx context.Context, systemPrompt string, messages []Message, tools []Tool, onStatus StatusCallback) (*Response, error) {
-	prompt := c.buildPrompt(systemPrompt, messages)
-	claudeBin := findClaudeBin()
-
-	args := []string{
-		"-p", prompt,
-		"--dangerously-skip-permissions",
-		"--output-format", "stream-json",
-		"--verbose",
-	}
-	args = append(args, c.modelArgs("")...)
-
-	cmd := exec.CommandContext(ctx, claudeBin, args...)
-
-	return c.executeCmd(ctx, cmd, onStatus, nil)
 }
 
 // executeCmd runs the CLI and streams its stream-json output. When ss
@@ -532,7 +507,7 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 		case "user":
 			// Tool result returned — signal handler to resume idle checks.
 			if onStatus != nil {
-				onStatus("TOOL_END:⚙ tool 완료, 다음 단계...")
+				onStatus("TOOL_END:" + i18n.T("⚙ Tool done, next step..."))
 			}
 		case "result":
 			// One user turn completed. Multiple result events arrive
@@ -585,7 +560,7 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 					watchPending()
 					slog.Info("claude run waiting on background work", "tasks", taskIDs(tasks.pendingList()))
 					if onStatus != nil {
-						onStatus(fmt.Sprintf("⏳ 백그라운드 작업 %d개 진행 중 — 끝나면 에이전트가 이어서 보고합니다", n))
+						onStatus(i18n.F("⏳ %d background jobs running — the agent reports when they finish", n))
 					}
 				} else {
 					// A response is out — the request is complete.
@@ -671,22 +646,4 @@ func findClaudeBin() string {
 		}
 	}
 	return "claude"
-}
-
-func (c *ClaudeCLI) buildPrompt(systemPrompt string, messages []Message) string {
-	var sb strings.Builder
-
-	sb.WriteString(systemPrompt)
-	sb.WriteString("\n\n---\n\n")
-
-	for _, msg := range messages {
-		switch msg.Role {
-		case RoleUser:
-			sb.WriteString(fmt.Sprintf("User: %s\n", msg.Content))
-		case RoleAssistant:
-			sb.WriteString(fmt.Sprintf("Assistant: %s\n", msg.Content))
-		}
-	}
-
-	return sb.String()
 }

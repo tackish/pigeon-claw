@@ -9,7 +9,7 @@ import "testing"
 // its own channels. Slash commands used to skip it, which is why /status
 // and /status drew two replies while ordinary messages drew one.
 func TestChannelPolicyFiltersForeignChannel(t *testing.T) {
-	h := NewHandler(nil, []string{"chan-mine"}, nil, "")
+	h := NewHandler(nil, []string{"chan-mine"}, nil)
 
 	if _, _, serves := h.channelPolicy("chan-mine"); !serves {
 		t.Fatal("must serve a channel in its allow list")
@@ -21,7 +21,7 @@ func TestChannelPolicyFiltersForeignChannel(t *testing.T) {
 }
 
 func TestChannelPolicyMentionChannelIsServed(t *testing.T) {
-	h := NewHandler(nil, nil, []string{"chan-mention"}, "")
+	h := NewHandler(nil, nil, []string{"chan-mention"})
 
 	_, mentionOnly, serves := h.channelPolicy("chan-mention")
 	if !serves {
@@ -39,7 +39,7 @@ func TestChannelPolicyMentionChannelIsServed(t *testing.T) {
 // TestChannelPolicyNoFilterServesEverything preserves the unconfigured
 // default: with no lists set, the bot answers everywhere.
 func TestChannelPolicyNoFilterServesEverything(t *testing.T) {
-	h := NewHandler(nil, nil, nil, "")
+	h := NewHandler(nil, nil, nil)
 
 	if _, _, serves := h.channelPolicy("anything"); !serves {
 		t.Fatal("with no channel lists configured, every channel is served")

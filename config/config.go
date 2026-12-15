@@ -3,60 +3,47 @@ package config
 import (
 	"fmt"
 	"os"
-	"strconv"
+	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 )
 
-// DefaultClaudeCLIModel is the model the bot runs when CLAUDE_CLI_MODEL is
-// unset.
+// DefaultClaudeCLIModel is the model Claude Code runs in a channel that
+// has not picked one in !model.
 //
 // It is a full model ID on purpose: the model a channel runs should not
 // change under it. To follow whatever Claude Code itself defaults to, pick
-// "CLI 기본값" in !model, or set CLAUDE_CLI_MODEL to an alias such as opus.
-//
-// Overridable per install via CLAUDE_CLI_MODEL, and per channel via !model.
+// "CLI 기본값" in !model.
 const DefaultClaudeCLIModel = "claude-opus-5-5[1m]"
 
+// Config is what the config file holds. Only DISCORD_TOKEN is required;
+// everything else about how the bot works is set from Discord (!model,
+// !channel, !usage) and kept by the bot itself.
 type Config struct {
-	DiscordToken        string
-	AnthropicAPIKey     string
-	OpenAIAPIKey        string
-	GeminiAPIKey        string
-	OllamaHost          string
-	OllamaModel         string
-	ClaudeCLIModel      string
-	ClaudeCLIFallback   string
-	CodexCLIModel       string
-	AntigravityCLIModel string
-	// Agents lists agent CLIs offered for switching on top of
-	// PROVIDER_PRIORITY: "auto" (every installed one), "none", or a
-	// comma-separated list such as "codex-cli,antigravity-cli".
-	Agents             string
-	AnthropicModel     string
-	OpenAIModel        string
-	GeminiModel        string
-	ProviderPriority   []string
-	SystemPrompt       string
-	MaxSessionMessages int
-	RequestTimeout     time.Duration
-	ExecTimeout        time.Duration
-	MaxToolIterations  int
-	MaxToolOutput      int
-	SessionDir         string
-	LogLevel           string
+	DiscordToken string
+	// SystemPrompt is ~/.pigeon-claw/prompt.md, if there is one.
+	SystemPrompt string
+	SessionDir   string
+	LogLevel     string
+
+	// Written by the bot from Discord: !channel and !usage warnings.
+
 	// UsageWarnings: a reply warns, with handoff buttons, when an agent's
 	// usage crosses 80/90/95%. USAGE_WARNINGS=off turns that off; usage
 	// is still shown.
-	UsageWarnings    bool
-	AllowedChannels  []string
-	MentionChannels  []string
-	ResponseLanguage string
+	UsageWarnings   bool
+	AllowedChannels []string
+	MentionChannels []string
+	// Language is the language of the bot's own messages (!language):
+	// "en" (default) or "ko".
+	Language string
 }
 
 // UsageWarningsKey is the config key behind Config.UsageWarnings.
 const UsageWarningsKey = "USAGE_WARNINGS"
+
+// LanguageKey is the config key behind Config.Language.
+const LanguageKey = "LANGUAGE"
 
 var (
 	current *Config
@@ -64,63 +51,26 @@ var (
 )
 
 func Load() (*Config, error) {
-	home, _ := os.UserHomeDir()
-	loadEnvFile(home + "/.pigeon-claw/config")
+	home, err := os.UserHomeDir()
+	if err != nil {
+		home = "."
+	}
+	loadEnvFile(Path())
 
 	cfg := &Config{
-		DiscordToken:        os.Getenv("DISCORD_TOKEN"),
-		AnthropicAPIKey:     os.Getenv("ANTHROPIC_API_KEY"),
-		OpenAIAPIKey:        os.Getenv("OPENAI_API_KEY"),
-		GeminiAPIKey:        os.Getenv("GEMINI_API_KEY"),
-		OllamaHost:          envOrDefault("OLLAMA_HOST", "http://localhost:11434"),
-		OllamaModel:         envOrDefault("OLLAMA_MODEL", "llama3"),
-		ClaudeCLIModel:      envOrDefault("CLAUDE_CLI_MODEL", DefaultClaudeCLIModel),
-		ClaudeCLIFallback:   os.Getenv("CLAUDE_CLI_FALLBACK_MODEL"),
-		CodexCLIModel:       os.Getenv("CODEX_CLI_MODEL"),
-		AntigravityCLIModel: os.Getenv("ANTIGRAVITY_CLI_MODEL"),
-		Agents:              strings.TrimSpace(envOrDefault("AGENTS", "auto")),
-		AnthropicModel:      envOrDefault("ANTHROPIC_MODEL", "claude-sonnet-4-20250514"),
-		OpenAIModel:         envOrDefault("OPENAI_MODEL", "gpt-4o"),
-		GeminiModel:         envOrDefault("GEMINI_MODEL", "gemini-2.0-flash"),
-		SystemPrompt:        loadSystemPrompt(),
-		LogLevel:            envOrDefault("LOG_LEVEL", "info"),
-		ResponseLanguage:    os.Getenv("RESPONSE_LANGUAGE"),
-		UsageWarnings:       !strings.EqualFold(strings.TrimSpace(os.Getenv(UsageWarningsKey)), "off"),
+		DiscordToken:    os.Getenv("DISCORD_TOKEN"),
+		SystemPrompt:    loadSystemPrompt(home),
+		SessionDir:      filepath.Join(home, ".pigeon-claw", "sessions"),
+		LogLevel:        envOrDefault("LOG_LEVEL", "info"),
+		UsageWarnings:   !strings.EqualFold(strings.TrimSpace(os.Getenv(UsageWarningsKey)), "off"),
+		AllowedChannels: splitList(os.Getenv(allowedKey)),
+		MentionChannels: splitList(os.Getenv(mentionKey)),
+		Language:        strings.TrimSpace(os.Getenv(LanguageKey)),
 	}
 
 	if cfg.DiscordToken == "" {
 		return nil, fmt.Errorf("DISCORD_TOKEN is required")
 	}
-
-	priority := envOrDefault("PROVIDER_PRIORITY", "claude,openai,gemini,ollama")
-	cfg.ProviderPriority = strings.Split(priority, ",")
-	for i, p := range cfg.ProviderPriority {
-		cfg.ProviderPriority[i] = strings.TrimSpace(p)
-	}
-
-	if ch := os.Getenv("ALLOWED_CHANNELS"); ch != "" {
-		for _, c := range strings.Split(ch, ",") {
-			cfg.AllowedChannels = append(cfg.AllowedChannels, strings.TrimSpace(c))
-		}
-	}
-
-	if ch := os.Getenv("MENTION_CHANNELS"); ch != "" {
-		for _, c := range strings.Split(ch, ",") {
-			cfg.MentionChannels = append(cfg.MentionChannels, strings.TrimSpace(c))
-		}
-	}
-
-	cfg.MaxSessionMessages = envOrDefaultInt("MAX_SESSION_MESSAGES", 50)
-	cfg.MaxToolIterations = envOrDefaultInt("MAX_TOOL_ITERATIONS", 10)
-	cfg.MaxToolOutput = envOrDefaultInt("MAX_TOOL_OUTPUT", 4000)
-	cfg.RequestTimeout = envOrDefaultDuration("REQUEST_TIMEOUT", 0) // 0: no limit
-	cfg.ExecTimeout = envOrDefaultDuration("EXEC_TIMEOUT", 60*time.Second)
-
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		homeDir = "."
-	}
-	cfg.SessionDir = envOrDefault("SESSION_DIR", homeDir+"/.pigeon-claw/sessions")
 
 	mu.Lock()
 	current = cfg
@@ -156,52 +106,19 @@ func loadEnvFile(path string) {
 	}
 }
 
-func loadSystemPrompt() string {
-	// 1. SYSTEM_PROMPT_FILE 환경변수로 파일 경로 지정
-	if path := os.Getenv("SYSTEM_PROMPT_FILE"); path != "" {
-		data, err := os.ReadFile(path)
-		if err == nil {
-			return strings.TrimSpace(string(data))
-		}
+// loadSystemPrompt reads ~/.pigeon-claw/prompt.md, which replaces the
+// built-in prompt.
+func loadSystemPrompt(home string) string {
+	data, err := os.ReadFile(filepath.Join(home, ".pigeon-claw", "prompt.md"))
+	if err != nil {
+		return ""
 	}
-
-	// 2. 기본 경로: ~/.pigeon-claw/prompt.md
-	home, _ := os.UserHomeDir()
-	defaultPath := home + "/.pigeon-claw/prompt.md"
-	if data, err := os.ReadFile(defaultPath); err == nil {
-		return strings.TrimSpace(string(data))
-	}
-
-	// 3. SYSTEM_PROMPT 환경변수 (인라인)
-	return os.Getenv("SYSTEM_PROMPT")
+	return strings.TrimSpace(string(data))
 }
 
 func envOrDefault(key, defaultVal string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
-	}
-	return defaultVal
-}
-
-func envOrDefaultInt(key string, defaultVal int) int {
-	if v := os.Getenv(key); v != "" {
-		if i, err := strconv.Atoi(v); err == nil {
-			return i
-		}
-	}
-	return defaultVal
-}
-
-func envOrDefaultDuration(key string, defaultVal time.Duration) time.Duration {
-	if v := os.Getenv(key); v != "" {
-		// Try standard duration format first (e.g., "30s", "5m")
-		if d, err := time.ParseDuration(v); err == nil {
-			return d
-		}
-		// Fallback: treat plain numbers as seconds (e.g., "600" → 600s)
-		if secs, err := strconv.Atoi(v); err == nil {
-			return time.Duration(secs) * time.Second
-		}
 	}
 	return defaultVal
 }

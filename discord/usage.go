@@ -11,6 +11,7 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 	"github.com/tackish/pigeon-claw/config"
+	"github.com/tackish/pigeon-claw/i18n"
 	"github.com/tackish/pigeon-claw/provider"
 	"github.com/tackish/pigeon-claw/router"
 )
@@ -42,7 +43,7 @@ const usageWarnOffID = "usagewarn:off"
 // the bot's Discord status and every reply's footer.
 type usageTracker struct {
 	mu       sync.Mutex
-	warnOff  bool // the user turned the warnings off ("다시 묻지 않기")
+	warnOff  bool // the user turned the warnings off ("Don't ask again")
 	byAgent  map[string]agentUsage
 	warned   map[string]float64 // warning step last shown per agent
 	inflight map[string]bool
@@ -157,6 +158,48 @@ func (u *usageTracker) line(first string) string {
 	return strings.Join(parts, " · ")
 }
 
+// statusLine is every agent's usage in the 30-odd characters the member
+// list shows: its short name and its fullest window, first first —
+// "Claude 64% Codex 22% Agy 45%". The footer has the windows and warnings.
+func (u *usageTracker) statusLine(first string) string {
+	u.mu.Lock()
+	agents := make([]string, 0, len(u.byAgent))
+	for a := range u.byAgent {
+		agents = append(agents, a)
+	}
+	u.mu.Unlock()
+	sort.Slice(agents, func(i, j int) bool {
+		if (agents[i] == first) != (agents[j] == first) {
+			return agents[i] == first
+		}
+		return agents[i] < agents[j]
+	})
+	var parts []string
+	for _, a := range agents {
+		if formatLimitsShort(u.limitsOf(a)) == "" {
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s %.0f%%", agentCode(a), u.peak(a)))
+	}
+	return strings.Join(parts, " ")
+}
+
+func (u *usageTracker) limitsOf(agent string) []provider.RateLimit {
+	limits, _ := u.get(agent)
+	return limits
+}
+
+// agentCodes are the agents' names on the status line, as short as they
+// can be and still be read: Antigravity goes by its command, agy.
+var agentCodes = map[string]string{"claude-cli": "Claude", "codex-cli": "Codex", "antigravity-cli": "Agy"}
+
+func agentCode(name string) string {
+	if c, ok := agentCodes[name]; ok {
+		return c
+	}
+	return shortAgentLabel(name)
+}
+
 // shortAgentLabel drops the product suffix so the status line stays short.
 func shortAgentLabel(name string) string {
 	return strings.TrimSuffix(strings.TrimSuffix(agentLabel(name), " Code"), " CLI")
@@ -182,9 +225,9 @@ func formatLimitsLong(limits []provider.RateLimit) string {
 		if l.Scope != "" {
 			w += " " + l.Scope
 		}
-		p := fmt.Sprintf("%s %.0f%% 사용", w, l.UsedPercent)
+		p := i18n.F("%s %.0f%% used", w, l.UsedPercent)
 		if !l.ResetsAt.IsZero() {
-			p += " (리셋 " + l.ResetsAt.Local().Format("01/02 15:04") + ")"
+			p += " " + i18n.F("(resets %s)", l.ResetsAt.Local().Format("01/02 15:04"))
 		}
 		parts = append(parts, p)
 	}
@@ -193,10 +236,7 @@ func formatLimitsLong(limits []provider.RateLimit) string {
 
 // updatePresence puts every agent's usage in the bot's Discord status.
 func (h *Handler) updatePresence(s *discordgo.Session) {
-	text := h.usage.line(h.router.DefaultAgent())
-	if text != "" {
-		text = "📊 " + text
-	}
+	text := h.presenceText()
 	h.usage.mu.Lock()
 	same := text == h.usage.presence
 	h.usage.presence = text
@@ -207,6 +247,25 @@ func (h *Handler) updatePresence(s *discordgo.Session) {
 	if err := s.UpdateCustomStatus(truncate(text, 128)); err != nil {
 		slog.Warn("failed to update bot status", "error", err)
 	}
+}
+
+// presenceText is the bot's status: every agent's usage, short ("" if
+// none is known yet).
+func (h *Handler) presenceText() string {
+	return h.usage.statusLine(h.router.DefaultAgent())
+}
+
+// StatusOnConnect is the status to set when the bot (re)connects — the
+// usage when it is known, else the version — and makes the next usage
+// update send it again, since a reconnect clears what was set.
+func (h *Handler) StatusOnConnect() string {
+	h.usage.mu.Lock()
+	h.usage.presence = ""
+	h.usage.mu.Unlock()
+	if text := h.presenceText(); text != "" {
+		return text
+	}
+	return StatusText()
 }
 
 // WatchUsage keeps every agent's usage current: read at start, then every
@@ -326,23 +385,23 @@ func (h *Handler) sendSummary(s *discordgo.Session, channelID string, result *ro
 	var rows []discordgo.MessageComponent
 	if step := h.usage.crossedStep(result.Provider); step > 0 && !h.usageWarningsOff() {
 		limits, _ := h.usage.get(result.Provider)
-		text += fmt.Sprintf("\n⚠️ **%s 사용량 %.0f%% 넘음** — %s", agentLabel(result.Provider), step, formatLimitsLong(limits))
+		text += "\n" + i18n.F("⚠️ **%s usage over %.0f%%** — %s", agentLabel(result.Provider), step, formatLimitsLong(limits))
 		var buttons []discordgo.MessageComponent
 		if alt := h.alternativeAgent(result.Provider); alt != "" {
 			buttons = append(buttons,
 				discordgo.Button{
-					Label:    agentLabel(alt) + "로 인계",
+					Label:    i18n.F("Hand over to %s", agentLabel(alt)),
 					Style:    discordgo.PrimaryButton,
 					CustomID: handoffButtonPrefix + alt,
 				},
 				discordgo.Button{
-					Label:    agentLabel(alt) + "로 전환만",
+					Label:    i18n.F("Just switch to %s", agentLabel(alt)),
 					Style:    discordgo.SecondaryButton,
 					CustomID: switchButtonPrefix + alt,
 				})
 		}
 		buttons = append(buttons, discordgo.Button{
-			Label:    "다시 묻지 않기",
+			Label:    i18n.T("Don't ask again"),
 			Style:    discordgo.SecondaryButton,
 			CustomID: usageWarnOffID,
 		})
@@ -372,15 +431,11 @@ func (h *Handler) whoLine(channelID string, result *router.HandleResult) string 
 	if model == "" {
 		label = h.agentModelName(channelID, result.Provider, "", true)
 	}
-	line := "🤖 " + agentLabel(result.Provider) + " · " + label
-	if result.IsFallback {
-		line += " (자동 전환됨)"
-	}
-	return line
+	return "🤖 " + agentLabel(result.Provider) + " · " + label
 }
 
 // whereLine names the agent's session and the folder it ran in — the
-// session's own, recorded in its file. API providers have neither.
+// session's own, recorded in its file.
 func (h *Handler) whereLine(channelID, agent string) string {
 	if !h.isAgentName(agent) {
 		return ""
@@ -389,13 +444,13 @@ func (h *Handler) whereLine(channelID, agent string) string {
 	if !ok {
 		return ""
 	}
-	return "🧵 세션 " + truncate(n.ID, 9) + " · 📁 " + shortPath(h.router.SessionDir(channelID, agent))
+	return "🧵 " + i18n.F("session %s", truncate(n.ID, 9)) + " · 📁 " + shortPath(h.router.SessionDir(channelID, agent))
 }
 
 func (h *Handler) isAgentName(name string) bool {
 	for _, p := range h.router.GetProviders() {
 		if p.Name() == name {
-			return isAgent(p)
+			return true
 		}
 	}
 	return false
@@ -407,7 +462,7 @@ func (h *Handler) isAgentName(name string) bool {
 func (h *Handler) alternativeAgent(current string) string {
 	best, bestPeak, unknown := "", 101.0, ""
 	for _, p := range h.router.GetProviders() {
-		if p.Name() == current || !isAgent(p) {
+		if p.Name() == current {
 			continue
 		}
 		if limits, _ := h.usage.get(p.Name()); len(limits) == 0 {
@@ -443,13 +498,13 @@ func (h *Handler) usageWarningsOff() bool {
 // config, so a restart keeps it. Returns the reply for the user.
 func (h *Handler) setUsageWarnings(on bool) string {
 	h.SetUsageWarnings(on)
-	value, text := "off", "사용량 경고를 껐습니다. 사용량은 계속 상태와 응답 아래에 표시됩니다. 다시 켜려면 `!usage warn on`"
+	value, text := "off", i18n.T("Usage warnings are off. Usage still shows in the status and under replies. `!usage warn on` turns them back on")
 	if on {
-		value, text = "on", "사용량 경고를 켰습니다. 80·90·95%를 넘을 때 한 번씩 알려드립니다. 끄려면 `!usage warn off`"
+		value, text = "on", i18n.T("Usage warnings are on: one each time 80, 90 and 95% are crossed. `!usage warn off` turns them off")
 	}
 	if err := config.SetValue(config.Path(), config.UsageWarningsKey, value); err != nil {
 		slog.Warn("failed to save usage warning setting", "error", err)
-		text += "\n-# ⚠️ 설정 파일에는 저장하지 못해 재시작하면 원래대로 돌아갑니다: " + err.Error()
+		text += "\n-# " + i18n.T("⚠️ Not saved to the config file, so a restart undoes it: ") + err.Error()
 	}
 	return text
 }
@@ -499,9 +554,9 @@ func (h *Handler) sendUsage(s *discordgo.Session, channelID string) {
 	h.refreshAllUsage(s)
 	lines := h.usageLines()
 	if lines == "" {
-		s.ChannelMessageSend(channelID, "-# 사용량을 읽을 수 있는 에이전트가 없습니다.")
+		s.ChannelMessageSend(channelID, "-# "+i18n.T("No agent reports its usage."))
 		return
 	}
-	s.ChannelMessageSend(channelID, "**사용량**\n"+lines+
-		"-# 봇 상태와 모든 응답 아래에도 표시됩니다 (5분마다 갱신).")
+	s.ChannelMessageSend(channelID, i18n.T("**Usage**")+"\n"+lines+
+		"-# "+i18n.T("Also shown in the bot status and under every reply (updated every 5 minutes)."))
 }

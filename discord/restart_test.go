@@ -52,8 +52,15 @@ func TestShutdownSavesInterruptedRequests(t *testing.T) {
 
 func TestResumeNoteCarriesTheRequest(t *testing.T) {
 	note := resumeNote("run the experiments")
-	if !strings.Contains(note, "run the experiments") || !strings.Contains(note, "이어서") {
+	if !strings.Contains(note, "run the experiments") || !strings.Contains(note, "finish the rest") {
 		t.Fatalf("note = %q", note)
+	}
+	if resumeNote(note) != note {
+		t.Fatal("a request cut off twice must not get the note twice")
+	}
+	old := oldResumeNotePrefix + " … 원래 요청:\nx"
+	if resumeNote(old) != old {
+		t.Fatal("a note from an older version must be recognised too")
 	}
 }
 
@@ -130,7 +137,7 @@ func TestFinishedAnswerNeedsTheRunStart(t *testing.T) {
 }
 
 func TestResumeNoteSaysNotToStartNewWork(t *testing.T) {
-	if !strings.Contains(resumeNote("x"), "이미 끝나 있었다면") {
+	if !strings.Contains(resumeNote("x"), "If the request was already done, start nothing new") {
 		t.Fatal("the note must tell the agent not to look for more work")
 	}
 }

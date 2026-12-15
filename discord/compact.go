@@ -3,10 +3,10 @@ package discord
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/tackish/pigeon-claw/i18n"
 	"github.com/tackish/pigeon-claw/provider"
 )
 
@@ -32,7 +32,7 @@ func (h *Handler) runCompact(s *discordgo.Session, m *discordgo.MessageCreate) {
 	defer cancel()
 	h.cancelFuncs.Store(channelID, cancel)
 	defer h.cancelFuncs.Delete(channelID)
-	h.activeRequests.Store(channelID, "세션 압축")
+	h.activeRequests.Store(channelID, i18n.T("compacting the session"))
 	defer h.activeRequests.Delete(channelID)
 	h.inflight.Add(1)
 	defer h.inflight.Done()
@@ -40,7 +40,7 @@ func (h *Handler) runCompact(s *discordgo.Session, m *discordgo.MessageCreate) {
 	defer stopTyping()
 
 	agent := agentLabel(h.router.AgentFor(channelID))
-	status, _ := s.ChannelMessageSend(channelID, "-# 🗜 "+agent+" 세션 압축 중...")
+	status, _ := s.ChannelMessageSend(channelID, "-# 🗜 "+i18n.F("Compacting the %s session...", agent))
 	if status != nil {
 		defer s.ChannelMessageDelete(channelID, status.ID)
 	}
@@ -48,9 +48,9 @@ func (h *Handler) runCompact(s *discordgo.Session, m *discordgo.MessageCreate) {
 	res, err := h.router.Compact(ctx, channelID)
 	switch {
 	case ctx.Err() != nil:
-		s.ChannelMessageSend(channelID, "-# 🛑 압축을 취소했습니다.")
+		s.ChannelMessageSend(channelID, "-# "+i18n.T("🛑 Compaction cancelled."))
 	case err != nil:
-		s.ChannelMessageSend(channelID, "-# ⚠️ 압축하지 못했습니다: "+compactError(err))
+		s.ChannelMessageSend(channelID, "-# "+i18n.T("⚠️ Could not compact: ")+compactError(err))
 	default:
 		s.ChannelMessageSend(channelID, "-# "+compactSummary(agent, res.CompactResult))
 	}
@@ -59,20 +59,20 @@ func (h *Handler) runCompact(s *discordgo.Session, m *discordgo.MessageCreate) {
 // compactSummary says what a compaction did, as far as it is known.
 func compactSummary(agent string, r provider.CompactResult) string {
 	var b strings.Builder
-	b.WriteString("🗜 " + agent + " 세션을 압축했습니다")
+	b.WriteString("🗜 " + i18n.F("Compacted the %s session", agent))
 	switch {
 	case r.Before > 0 && r.After > 0:
-		fmt.Fprintf(&b, ": %s → %s 토큰", formatCount(r.Before), formatCount(r.After))
+		b.WriteString(": " + i18n.F("%s → %s tokens", formatCount(r.Before), formatCount(r.After)))
 	case r.Before > 0:
-		fmt.Fprintf(&b, " (압축 전 %s 토큰)", formatCount(r.Before))
+		b.WriteString(" " + i18n.F("(%s tokens before)", formatCount(r.Before)))
 	}
-	b.WriteString(". 대화는 요약으로 이어집니다.")
+	b.WriteString(i18n.T(". The conversation continues from the summary."))
 	return b.String()
 }
 
 func compactError(err error) string {
 	if errors.Is(err, provider.ErrSessionBusy) {
-		return "세션이 다른 곳에서 쓰이고 있습니다. 잠시 후 다시 시도하세요."
+		return i18n.T("The session is in use elsewhere. Try again in a moment.")
 	}
 	return err.Error()
 }

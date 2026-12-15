@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/tackish/pigeon-claw/i18n"
 	"github.com/tackish/pigeon-claw/update"
 )
 
@@ -37,14 +38,14 @@ func (h *Handler) sendStatus(s *discordgo.Session, channelID string) {
 			fmt.Fprintf(&sb, "- Agent: **%s** · `%s`\n", agentLabel(agent), h.modelName(channelID, p))
 		}
 	}
-	fmt.Fprintf(&sb, "- 대화 기록: %d개\n", sess.LastSeq())
+	sb.WriteString("- " + i18n.F("Conversation log: %d entries", sess.LastSeq()) + "\n")
 	natives := sess.NativeSessions()
 	for _, p := range h.router.GetProviders() {
 		n, ok := natives[p.Name()]
 		if !ok {
 			continue
 		}
-		fmt.Fprintf(&sb, "- %s 세션: `%s` · 📁 `%s`\n", agentLabel(p.Name()), n.ID,
+		fmt.Fprintf(&sb, "- "+i18n.T("%s session: `%s` · 📁 `%s`")+"\n", agentLabel(p.Name()), n.ID,
 			shortPath(h.router.SessionDir(channelID, p.Name())))
 	}
 
@@ -55,38 +56,28 @@ func (h *Handler) sendStatus(s *discordgo.Session, channelID string) {
 		if len(preview) > 60 {
 			preview = preview[:60] + "..."
 		}
-		fmt.Fprintf(&sb, "- 처리 중: `%s`\n", preview)
+		sb.WriteString("- " + i18n.F("Working on: `%s`", preview) + "\n")
 	}
 	if waiting := h.queueFor(channelID).depth(); waiting > 0 {
-		fmt.Fprintf(&sb, "- 대기 중: %d개\n", waiting)
+		sb.WriteString("- " + i18n.F("Queued: %d", waiting) + "\n")
 	}
 
-	if h.router.Picked(channelID) {
-		sb.WriteString("\n**Providers** (이 채널은 고른 에이전트만 씁니다 — 자동 전환 없음)\n")
-	} else {
-		sb.WriteString("\n**Providers** (우선순위 순, 실패 시 다음으로)\n")
-	}
+	sb.WriteString("\n" + i18n.T("**Agents** (only the picked one runs — no automatic switching)") + "\n")
+	current := h.router.AgentFor(channelID)
 	active := sess.GetActiveProvider()
-	n := 0
-	var switchOnly []string
 	for _, p := range h.router.GetProviders() {
-		if !h.router.InFailover(p.Name()) {
-			switchOnly = append(switchOnly, p.Name())
-			continue
-		}
-		n++
 		marker := ""
-		if p.Name() == active {
-			marker = " ← 마지막 응답"
+		if p.Name() == current {
+			marker = i18n.T(" ← this channel")
 		}
-		fmt.Fprintf(&sb, "%d. %s (`%s`)%s\n", n, p.Name(), h.modelName(channelID, p), marker)
-	}
-	if len(switchOnly) > 0 {
-		fmt.Fprintf(&sb, "- 전환 전용: %s\n", strings.Join(switchOnly, ", "))
+		if p.Name() == active {
+			marker += i18n.T(" · last reply")
+		}
+		fmt.Fprintf(&sb, "- %s (`%s`)%s\n", agentLabel(p.Name()), h.modelName(channelID, p), marker)
 	}
 
 	if usage := h.usageLines(); usage != "" {
-		sb.WriteString("\n**사용량** (마지막 응답 기준)\n" + usage)
+		sb.WriteString("\n" + i18n.T("**Usage** (as of the last reply)") + "\n" + usage)
 	}
 
 	if debug := h.router.GetDebug(channelID); debug != nil {
@@ -99,7 +90,7 @@ func (h *Handler) sendStatus(s *discordgo.Session, channelID string) {
 				fmt.Fprintf(&sb, "- Completed: %s (%s, %d tokens)\n",
 					debug.LastCompleteAt.Format("15:04:05"), elapsed, debug.LastTokens)
 			} else {
-				fmt.Fprintf(&sb, "- Status: **처리 중** (%s 경과)\n",
+				fmt.Fprintf(&sb, "- Status: **"+i18n.T("working")+"** ("+i18n.T("%s elapsed")+")\n",
 					time.Since(debug.LastRequestAt).Truncate(time.Second))
 			}
 		}

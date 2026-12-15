@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tackish/pigeon-claw/i18n"
 )
 
 // CodexCLI runs OpenAI's Codex CLI (`codex exec`) as an agent. Like the
@@ -47,8 +49,7 @@ func NewCodexCLI(model string) *CodexCLI {
 	return &CodexCLI{modelSetting: newModelSetting(model)}
 }
 
-func (c *CodexCLI) Name() string         { return "codex-cli" }
-func (c *CodexCLI) SupportsImages() bool { return true }
+func (c *CodexCLI) Name() string { return "codex-cli" }
 
 // FindCodexBin locates the codex binary.
 func FindCodexBin() string {
@@ -62,25 +63,6 @@ func FindCodexBin() string {
 
 // CodexInstalled reports whether the codex CLI can be run.
 func CodexInstalled() bool { return binInstalled(FindCodexBin()) }
-
-func (c *CodexCLI) Send(ctx context.Context, systemPrompt string, messages []Message, tools []Tool) (*Response, error) {
-	return c.SendWithStatus(ctx, systemPrompt, messages, tools, nil)
-}
-
-// SendWithStatus runs a one-off session holding the whole history. Only
-// reached if the router ever treats codex as a plain provider.
-func (c *CodexCLI) SendWithStatus(ctx context.Context, systemPrompt string, messages []Message, tools []Tool, onStatus StatusCallback) (*Response, error) {
-	var sb strings.Builder
-	for _, m := range messages {
-		switch m.Role {
-		case RoleUser:
-			sb.WriteString("User: " + m.Content + "\n")
-		case RoleAssistant:
-			sb.WriteString("Assistant: " + m.Content + "\n")
-		}
-	}
-	return c.SendWithSession(ctx, SessionRequest{SystemPrompt: systemPrompt, Message: sb.String(), OnStatus: onStatus})
-}
 
 // SendWithSession runs the request on pigeon-claw's Codex app server,
 // falling back to a one-off `codex exec` when the server is unavailable.
@@ -118,7 +100,7 @@ func (c *CodexCLI) sendViaExec(ctx context.Context, req SessionRequest) (*Respon
 
 	p := &codexStream{onStatus: req.OnStatus, threadID: req.SessionID}
 	if req.OnStatus != nil {
-		req.OnStatus("💭 codex 시작...")
+		req.OnStatus(i18n.T("💭 codex starting..."))
 	}
 	stderr, waitErr := runJSONLines(ctx, cmd, message, p.handle)
 
@@ -261,7 +243,7 @@ func (p *codexStream) handle(line []byte) {
 		case "mcp_tool_call":
 			emitStep(p.onStatus, Step{Icon: "🔌", Target: ev.Item.Tool})
 		case "web_search":
-			emitStep(p.onStatus, Step{Icon: "🌐", Target: "'" + ev.Item.Query + "'", Verb: "검색"})
+			emitStep(p.onStatus, Step{Icon: "🌐", Target: "'" + ev.Item.Query + "'", Verb: VerbSearch})
 		case "reasoning":
 			p.status("💭 thinking...")
 		}
@@ -279,14 +261,14 @@ func (p *codexStream) handle(line []byte) {
 			p.status("✍ writing...")
 		case "command_execution":
 			p.tools.add("shell")
-			p.status("TOOL_END:⚙ tool 완료, 다음 단계...")
+			p.status("TOOL_END:" + i18n.T("⚙ Tool done, next step..."))
 		case "file_change":
 			p.tools.add("edit")
 			emitStep(p.onStatus, fileChangeStep(ev.Item.Changes))
-			p.status("TOOL_END:⚙ 파일 수정 완료")
+			p.status("TOOL_END:" + i18n.T("⚙ File edit done"))
 		case "mcp_tool_call":
 			p.tools.add(ev.Item.Server + "." + ev.Item.Tool)
-			p.status("TOOL_END:⚙ tool 완료, 다음 단계...")
+			p.status("TOOL_END:" + i18n.T("⚙ Tool done, next step..."))
 		case "web_search":
 			p.tools.add("web_search")
 		case "error":

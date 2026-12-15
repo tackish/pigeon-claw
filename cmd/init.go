@@ -4,8 +4,11 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/tackish/pigeon-claw/provider"
 )
 
 func envExists() bool {
@@ -24,7 +27,7 @@ func runInit() {
 	fmt.Println()
 
 	// Step 1: Discord Token
-	fmt.Println("[1/5] Discord Bot Token")
+	fmt.Println("[1/4] Discord Bot Token")
 	fmt.Println()
 	fmt.Println("  You need a Discord bot token. If you don't have one:")
 	fmt.Println("  1. Go to https://discord.com/developers/applications")
@@ -42,79 +45,34 @@ func runInit() {
 	fmt.Println("  ✓ Token set")
 	fmt.Println()
 
-	// Step 2: Provider
-	fmt.Println("[2/5] LLM Provider")
+	// Step 2: Agents — nothing to choose here: every installed agent CLI is
+	// offered in Discord's !model, Claude Code first.
+	fmt.Println("[2/4] Agent CLIs")
 	fmt.Println()
-	fmt.Println("  Which provider do you want to use?")
-	fmt.Println()
-	fmt.Println("  1. claude-cli  — Claude Max/Pro subscription (recommended, no API key)")
-	fmt.Println("  2. ollama      — Local models, free (requires ollama installed)")
-	fmt.Println("  3. claude      — Anthropic API (requires API key)")
-	fmt.Println("  4. openai      — OpenAI API (requires API key)")
-	fmt.Println("  5. gemini      — Google Gemini API (requires API key)")
-	fmt.Println()
-	fmt.Print("  Choose [1-5, default=1]: ")
-	choice, _ := reader.ReadString('\n')
-	choice = strings.TrimSpace(choice)
-	if choice == "" {
-		choice = "1"
-	}
-
-	var providerPriority string
-	var extraEnv string
-
-	switch choice {
-	case "1":
-		providerPriority = "claude-cli"
-		fmt.Println()
-		fmt.Println("  Claude CLI selected. Checking installation...")
-		claudePath := findClaude()
-		if claudePath == "" {
-			fmt.Println("  ✗ Claude CLI not found. Install it:")
-			fmt.Println("    npm install -g @anthropic-ai/claude-code")
-			fmt.Println("  Then run: claude login")
+	found := false
+	for _, a := range []struct{ name, bin, install string }{
+		{"Claude Code", findClaude(), "npm install -g @anthropic-ai/claude-code, then: claude login"},
+		{"Codex", provider.FindCodexBin(), "npm install -g @openai/codex, then: codex login"},
+		{"Antigravity CLI", provider.FindAntigravityBin(), "brew install --cask antigravity-cli, then sign in with agy"},
+	} {
+		if path, err := exec.LookPath(a.bin); a.bin != "" && err == nil {
+			fmt.Printf("  ✓ %s: %s\n", a.name, path)
+			found = true
 		} else {
-			fmt.Printf("  ✓ Found: %s\n", claudePath)
-			fmt.Println("  Make sure you're logged in: claude login")
+			fmt.Printf("  - %s: not installed (%s)\n", a.name, a.install)
 		}
-	case "2":
-		providerPriority = "ollama"
-		fmt.Println()
-		fmt.Print("  Ollama model [default=gemma4:e4b]: ")
-		model, _ := reader.ReadString('\n')
-		model = strings.TrimSpace(model)
-		if model == "" {
-			model = "gemma4:e4b"
-		}
-		extraEnv = fmt.Sprintf("OLLAMA_HOST=http://localhost:11434\nOLLAMA_MODEL=%s\n", model)
-		fmt.Printf("  ✓ Ollama with %s\n", model)
-		fmt.Println("  Make sure ollama is running: brew services start ollama")
-		fmt.Printf("  And pull the model: ollama pull %s\n", model)
-	case "3":
-		providerPriority = "claude"
-		fmt.Print("  Anthropic API key: ")
-		key, _ := reader.ReadString('\n')
-		extraEnv = fmt.Sprintf("ANTHROPIC_API_KEY=%s\n", strings.TrimSpace(key))
-	case "4":
-		providerPriority = "openai"
-		fmt.Print("  OpenAI API key: ")
-		key, _ := reader.ReadString('\n')
-		extraEnv = fmt.Sprintf("OPENAI_API_KEY=%s\n", strings.TrimSpace(key))
-	case "5":
-		providerPriority = "gemini"
-		fmt.Print("  Gemini API key: ")
-		key, _ := reader.ReadString('\n')
-		extraEnv = fmt.Sprintf("GEMINI_API_KEY=%s\n", strings.TrimSpace(key))
-	default:
-		providerPriority = "claude-cli"
 	}
-
+	if !found {
+		fmt.Println()
+		fmt.Println("  ✗ No agent CLI found. Install at least one and sign in before starting the bot.")
+	}
+	fmt.Println("  Pick the agent and model per channel in Discord with !model.")
 	fmt.Println()
 
 	// Step 3: Channels
-	fmt.Println("[3/5] Channel Configuration")
+	fmt.Println("[3/4] Channel Configuration")
 	fmt.Println()
-	fmt.Println("  Restrict the bot to specific channels? (optional)")
+	fmt.Println("  Restrict the bot to specific channels? (optional; change later with !channel)")
 	fmt.Println("  To find a channel ID: Discord → Settings → Advanced → Developer Mode → right-click channel → Copy ID")
 	fmt.Println()
 	fmt.Print("  Channel IDs (comma-separated, or press Enter to respond in all channels): ")
@@ -136,50 +94,14 @@ func runInit() {
 
 	fmt.Println()
 
-	// Step 4: Language
-	fmt.Println("[4/5] Response Language")
+	// Step 4: Custom Prompt
+	fmt.Println("[4/4] Custom System Prompt")
 	fmt.Println()
-	fmt.Println("  1. 한국어 (Korean)")
-	fmt.Println("  2. English")
-	fmt.Println("  3. 日本語 (Japanese)")
-	fmt.Println("  4. 中文 (Chinese)")
-	fmt.Println()
-	fmt.Print("  Choose [1-4, default=1]: ")
-	langChoice, _ := reader.ReadString('\n')
-	langChoice = strings.TrimSpace(langChoice)
-	if langChoice == "" {
-		langChoice = "1"
-	}
-
-	var responseLang string
-	switch langChoice {
-	case "1":
-		responseLang = "korean"
-		fmt.Println("  ✓ 한국어")
-	case "2":
-		responseLang = ""
-		fmt.Println("  ✓ English")
-	case "3":
-		responseLang = "japanese"
-		fmt.Println("  ✓ 日本語")
-	case "4":
-		responseLang = "chinese"
-		fmt.Println("  ✓ 中文")
-	default:
-		responseLang = "korean"
-		fmt.Println("  ✓ 한국어")
-	}
-
-	fmt.Println()
-
-	// Step 5: Custom Prompt
-	fmt.Println("[5/5] Custom System Prompt")
-	fmt.Println()
-	fmt.Println("  The system prompt tells the LLM how to behave.")
-	fmt.Println("  A default prompt is built-in (based on openclaw's approach):")
-	fmt.Println("    - Execute tasks directly, don't narrate routine actions")
-	fmt.Println("    - Brief factual responses, no filler")
-	fmt.Println("    - Use tools to find answers, never guess")
+	fmt.Println("  The system prompt tells the agent how to behave.")
+	fmt.Println("  A default prompt is built-in:")
+	fmt.Println("    - Execute tasks directly, briefly")
+	fmt.Println("    - Close every reply with what was done and what needs attention")
+	fmt.Println("    - Post screenshots and files to the chat")
 	fmt.Println()
 	fmt.Println("  You can override it later by editing ~/.pigeon-claw/prompt.md")
 	fmt.Println()
@@ -218,17 +140,9 @@ func runInit() {
 
 	var env strings.Builder
 	env.WriteString(fmt.Sprintf("DISCORD_TOKEN=%s\n", token))
-	env.WriteString(fmt.Sprintf("PROVIDER_PRIORITY=%s\n", providerPriority))
-	if extraEnv != "" {
-		env.WriteString(extraEnv)
-	}
 	if channelEnv != "" {
 		env.WriteString(channelEnv)
 	}
-	if responseLang != "" {
-		env.WriteString(fmt.Sprintf("RESPONSE_LANGUAGE=%s\n", responseLang))
-	}
-	env.WriteString("LOG_LEVEL=info\n")
 
 	if err := os.WriteFile(envPath, []byte(env.String()), 0600); err != nil {
 		fmt.Fprintf(os.Stderr, "Failed to write config: %s\n", err)

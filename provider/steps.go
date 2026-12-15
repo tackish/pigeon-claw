@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/tackish/pigeon-claw/i18n"
 )
 
 // Step is one thing an agent did — read a file, ran a command, searched —
@@ -24,15 +26,47 @@ type Step struct {
 	Removed int `json:"r,omitempty"`
 }
 
-// Text says the step: "📄 main.go 확인". more counts further targets
-// folded into it ("📄 a.png 외 3개 확인").
+// Step verbs. Text puts them in the language's own order: "Read main.go",
+// "main.go 확인".
+const (
+	VerbRead   = "read"
+	VerbEdit   = "edit"
+	VerbWrite  = "write"
+	VerbSearch = "search"
+	VerbFind   = "find"
+	VerbFetch  = "fetch"
+	VerbUse    = "use"
+	VerbList   = "list"
+	VerbCreate = "create"
+	VerbDone   = "done"
+)
+
+// verbPhrases are the English phrases for the verbs, %s being the target.
+var verbPhrases = map[string]string{
+	VerbRead:   "Read %s",
+	VerbEdit:   "Edit %s",
+	VerbWrite:  "Write %s",
+	VerbSearch: "Search %s",
+	VerbFind:   "Find %s",
+	VerbFetch:  "Fetch %s",
+	VerbUse:    "Use %s",
+	VerbList:   "List %s",
+	VerbCreate: "Create %s",
+	VerbDone:   "%s done",
+}
+
+// Text says the step: "📄 Read main.go". more counts further targets
+// folded into it ("📄 Read a.png and 3 more").
 func (s Step) Text(more int) string {
-	t := s.Icon + " " + truncateRunes(s.Target, 80)
+	target := truncateRunes(s.Target, 80)
 	if more > 0 {
-		t += " 외 " + strconv.Itoa(more) + "개"
+		target = i18n.F("%s and %d more", target, more)
 	}
-	if s.Verb != "" {
-		t += " " + s.Verb
+	t := s.Icon + " " + target
+	if phrase, ok := verbPhrases[s.Verb]; ok {
+		t = s.Icon + " " + i18n.F(phrase, target)
+	} else if s.Verb != "" {
+		t += " " + s.Verb // recorded by an older version
 	}
 	if c := s.LineCounts(); c != "" {
 		t += " (" + c + ")"
@@ -177,9 +211,9 @@ func claudeStep(name string, input map[string]any) (Step, bool) {
 		}
 		return Step{Icon: "🔧", Target: shortCommand(str("command"))}, true
 	case "Read":
-		return Step{Icon: "📄", Target: base("file_path"), Verb: "확인"}, true
+		return Step{Icon: "📄", Target: base("file_path"), Verb: VerbRead}, true
 	case "Edit":
-		st := Step{Icon: "✏️", Target: base("file_path"), Verb: "수정"}
+		st := Step{Icon: "✏️", Target: base("file_path"), Verb: VerbEdit}
 		if v, _ := input["replace_all"].(bool); !v {
 			old, _ := input["old_string"].(string)
 			new, _ := input["new_string"].(string)
@@ -187,7 +221,7 @@ func claudeStep(name string, input map[string]any) (Step, bool) {
 		}
 		return st, true
 	case "MultiEdit":
-		st := Step{Icon: "✏️", Target: base("file_path"), Verb: "수정"}
+		st := Step{Icon: "✏️", Target: base("file_path"), Verb: VerbEdit}
 		edits, _ := input["edits"].([]any)
 		for _, e := range edits {
 			m, _ := e.(map[string]any)
@@ -199,28 +233,28 @@ func claudeStep(name string, input map[string]any) (Step, bool) {
 		}
 		return st, true
 	case "NotebookEdit":
-		return Step{Icon: "✏️", Target: base("notebook_path"), Verb: "수정"}, true
+		return Step{Icon: "✏️", Target: base("notebook_path"), Verb: VerbEdit}, true
 	case "Write":
-		st := Step{Icon: "📝", Target: base("file_path"), Verb: "작성"}
+		st := Step{Icon: "📝", Target: base("file_path"), Verb: VerbWrite}
 		content, _ := input["content"].(string)
 		st.Added, st.Removed = writeDelta(str("file_path"), content)
 		return st, true
 	case "Grep":
-		return Step{Icon: "🔍", Target: "'" + str("pattern") + "'", Verb: "검색"}, true
+		return Step{Icon: "🔍", Target: "'" + str("pattern") + "'", Verb: VerbSearch}, true
 	case "Glob":
-		return Step{Icon: "🔍", Target: str("pattern"), Verb: "찾기"}, true
+		return Step{Icon: "🔍", Target: str("pattern"), Verb: VerbFind}, true
 	case "WebSearch":
-		return Step{Icon: "🌐", Target: "'" + str("query") + "'", Verb: "검색"}, true
+		return Step{Icon: "🌐", Target: "'" + str("query") + "'", Verb: VerbSearch}, true
 	case "WebFetch":
 		target := str("url")
 		if u, err := url.Parse(target); err == nil && u.Host != "" {
 			target = u.Host + u.Path
 		}
-		return Step{Icon: "🌐", Target: target, Verb: "읽기"}, true
+		return Step{Icon: "🌐", Target: target, Verb: VerbFetch}, true
 	case "Task", "Agent":
-		return Step{Icon: "🧵", Target: "서브에이전트: " + firstOf(str("description"), str("subagent_type"))}, true
+		return Step{Icon: "🧵", Target: i18n.T("Sub-agent: ") + firstOf(str("description"), str("subagent_type"))}, true
 	case "Skill":
-		return Step{Icon: "📘", Target: str("skill"), Verb: "사용"}, true
+		return Step{Icon: "📘", Target: str("skill"), Verb: VerbUse}, true
 	}
 	if strings.HasPrefix(name, "mcp__") {
 		parts := strings.Split(name, "__")
@@ -267,44 +301,44 @@ func antigravityStep(name string, params map[string]any) Step {
 	}
 	switch name {
 	case "run_command":
-		return Step{Icon: "🔧", Target: firstOf(shortCommand(str("CommandLine", "Command")), "명령 실행")}
+		return Step{Icon: "🔧", Target: firstOf(shortCommand(str("CommandLine", "Command")), i18n.T("run command"))}
 	case "read_file", "view_file":
-		return Step{Icon: "📄", Target: firstOf(file, "파일"), Verb: "확인"}
+		return Step{Icon: "📄", Target: firstOf(file, i18n.T("file")), Verb: VerbRead}
 	case "write_file", "write_to_file":
-		st := Step{Icon: "📝", Target: firstOf(file, "파일"), Verb: "작성"}
+		st := Step{Icon: "📝", Target: firstOf(file, i18n.T("file")), Verb: VerbWrite}
 		if c, ok := raw("CodeContent", "Content", "FileContent"); ok {
 			st.Added, st.Removed = writeDelta(str("Path", "AbsolutePath", "TargetFile", "FilePath"), c)
 		}
 		return st
 	case "edit_file", "replace_file_content", "multi_replace_file_content", "sed_file", "notebook_edit":
-		st := Step{Icon: "✏️", Target: firstOf(file, "파일"), Verb: "수정"}
+		st := Step{Icon: "✏️", Target: firstOf(file, i18n.T("file")), Verb: VerbEdit}
 		st.Added, st.Removed = antigravityEditDelta(params)
 		return st
 	case "grep_search":
-		return Step{Icon: "🔍", Target: firstOf(quoted(str("Query", "Pattern")), "파일 내용"), Verb: "검색"}
+		return Step{Icon: "🔍", Target: firstOf(quoted(str("Query", "Pattern")), i18n.T("file contents")), Verb: VerbSearch}
 	case "find_by_name":
-		return Step{Icon: "🔍", Target: firstOf(str("Pattern", "Query"), "파일"), Verb: "찾기"}
+		return Step{Icon: "🔍", Target: firstOf(str("Pattern", "Query"), i18n.T("file")), Verb: VerbFind}
 	case "list_dir":
-		return Step{Icon: "📂", Target: firstOf(file, "폴더"), Verb: "목록 보기"}
+		return Step{Icon: "📂", Target: firstOf(file, i18n.T("folder")), Verb: VerbList}
 	case "search_web":
-		return Step{Icon: "🌐", Target: firstOf(quoted(str("Query")), "웹"), Verb: "검색"}
+		return Step{Icon: "🌐", Target: firstOf(quoted(str("Query")), i18n.T("web")), Verb: VerbSearch}
 	case "read_url_content", "open_browser_url", "read_browser_page":
 		target := str("Url")
 		if u, err := url.Parse(target); err == nil && u.Host != "" {
 			target = u.Host + u.Path
 		}
-		return Step{Icon: "🌐", Target: firstOf(target, "웹 페이지"), Verb: "읽기"}
+		return Step{Icon: "🌐", Target: firstOf(target, i18n.T("web page")), Verb: VerbFetch}
 	case "generate_image":
-		return Step{Icon: "🎨", Target: "그림", Verb: "생성"}
+		return Step{Icon: "🎨", Target: i18n.T("image"), Verb: VerbCreate}
 	case "invoke_subagent", "browser_subagent":
-		return Step{Icon: "🧵", Target: "서브에이전트: " + firstOf(str("Role", "TaskName", "Name"), name)}
+		return Step{Icon: "🧵", Target: i18n.T("Sub-agent: ") + firstOf(str("Role", "TaskName", "Name"), name)}
 	case "call_mcp_tool":
 		return Step{Icon: "🔌", Target: firstOf(str("ToolName", "Name"), name)}
 	}
 	if d := str("CommandLine", "Path", "Query", "Pattern", "Url"); d != "" {
 		return Step{Icon: "🔧", Target: name + ": " + truncateRunes(d, 60)}
 	}
-	return Step{Icon: "🔧", Target: firstOf(name, "도구 실행")}
+	return Step{Icon: "🔧", Target: firstOf(name, i18n.T("run tool"))}
 }
 
 // antigravityEditDelta counts an agy edit's lines, from the text it
@@ -366,14 +400,14 @@ func codexCommandStep(command string, actions []codexAction) Step {
 				for _, a := range actions {
 					names = append(names, firstOf(a.Name, filepath.Base(a.Path)))
 				}
-				return Step{Icon: "📄", Target: joinNames(names), Verb: "확인"}
+				return Step{Icon: "📄", Target: joinNames(names), Verb: VerbRead}
 			case "search":
 				a := actions[0]
 				if a.Query != "" {
-					return Step{Icon: "🔍", Target: "'" + a.Query + "'", Verb: "검색"}
+					return Step{Icon: "🔍", Target: "'" + a.Query + "'", Verb: VerbSearch}
 				}
 			case "listFiles":
-				return Step{Icon: "📂", Target: firstOf(filepath.Base(actions[0].Path), "파일"), Verb: "목록 보기"}
+				return Step{Icon: "📂", Target: firstOf(filepath.Base(actions[0].Path), i18n.T("file")), Verb: VerbList}
 			}
 		}
 	}
@@ -392,7 +426,7 @@ type fileChange struct {
 
 // fileChangeStep describes edits to files.
 func fileChangeStep(changes []fileChange) Step {
-	st := Step{Icon: "✏️", Verb: "수정"}
+	st := Step{Icon: "✏️", Verb: VerbEdit}
 	var names []string
 	for _, c := range changes {
 		names = append(names, filepath.Base(c.Path))
@@ -424,7 +458,7 @@ func joinNames(names []string) string {
 	if len(uniq) <= 3 {
 		return strings.Join(uniq, ", ")
 	}
-	return strings.Join(uniq[:3], ", ") + " 외 " + strconv.Itoa(len(uniq)-3) + "개"
+	return i18n.F("%s and %d more", strings.Join(uniq[:3], ", "), len(uniq)-3)
 }
 
 var (

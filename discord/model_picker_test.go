@@ -4,10 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/tackish/pigeon-claw/config"
-	"github.com/tackish/pigeon-claw/executor"
 	"github.com/tackish/pigeon-claw/prompt"
 	"github.com/tackish/pigeon-claw/provider"
 	"github.com/tackish/pigeon-claw/router"
@@ -17,7 +15,7 @@ import (
 // Aliases hide which model actually runs, so the picker offers full IDs
 // only.
 func TestClaudeModelsAreFullIDsNotAliases(t *testing.T) {
-	for _, list := range [][]modelChoice{claudeCLIModels, claudeAPIModels} {
+	for _, list := range [][]modelChoice{claudeCLIModels} {
 		for _, m := range list {
 			if !strings.HasPrefix(m.ID, "claude-") {
 				t.Fatalf("%q is an alias; the picker must offer full model IDs", m.ID)
@@ -29,25 +27,9 @@ func TestClaudeModelsAreFullIDsNotAliases(t *testing.T) {
 	}
 }
 
-// The `[1m]` suffix is a claude CLI convention for the 1M-context variant.
-// The Messages API rejects it as an unknown model, so it must never reach
-// the HTTP provider's menu.
-func TestAPIModelsCarryNoCLIOnlySuffix(t *testing.T) {
-	for _, m := range claudeAPIModels {
-		if strings.Contains(m.ID, "[") {
-			t.Fatalf("%q is a CLI-only form and would 404 against the API", m.ID)
-		}
-	}
-}
-
-// The API requires a model on every request, so the provider must not be
-// offered the "no model" option.
-func TestOnlyTheCLIProviderMayBeUnset(t *testing.T) {
+func TestClaudeModelMayBeUnset(t *testing.T) {
 	if _, allowUnset := modelChoicesFor("claude-cli"); !allowUnset {
 		t.Fatal("claude-cli runs without --model, so unset must be offered")
-	}
-	if _, allowUnset := modelChoicesFor("claude"); allowUnset {
-		t.Fatal("the HTTP API rejects an empty model, so unset must not be offered")
 	}
 }
 
@@ -55,14 +37,14 @@ func TestModelChoicesOnlyForClaudeProviders(t *testing.T) {
 	if got, _ := modelChoicesFor("claude-cli"); len(got) == 0 {
 		t.Fatal("claude-cli should have a curated list")
 	}
-	if got, _ := modelChoicesFor("ollama"); got != nil {
+	if got, _ := modelChoicesFor("unknown-agent"); got != nil {
 		t.Fatalf("providers without a curated list have none to offer, got %v", got)
 	}
 }
 
 func TestDisplayModelNamesTheDefault(t *testing.T) {
-	if got := displayModel(""); got != modelDefaultLabel {
-		t.Fatalf("unpinned model should read as %q, got %q", modelDefaultLabel, got)
+	if got := displayModel(""); got != modelDefaultLabel() {
+		t.Fatalf("unpinned model should read as %q, got %q", modelDefaultLabel(), got)
 	}
 	if got := displayModel("claude-opus-5"); got != "claude-opus-5" {
 		t.Fatalf("a pinned model shows as itself, got %q", got)
@@ -110,9 +92,9 @@ func TestChoicesFollowTheCLI(t *testing.T) {
 
 func TestMenuChangesWithTheRefreshedList(t *testing.T) {
 	p := listingStub{stubAgent: stubAgent{"claude-cli"}, models: &[]provider.ModelInfo{{ID: "a"}}, next: []provider.ModelInfo{{ID: "a"}, {ID: "b"}}}
-	r := router.New([]provider.Provider{p}, []string{"claude-cli"}, session.NewStore(50, t.TempDir()),
-		prompt.NewBuilder("", ""), executor.New(time.Second, 1000), 5, 0)
-	h := NewHandler(r, nil, nil, "")
+	r := router.New([]provider.Provider{p}, session.NewStore(t.TempDir()),
+		prompt.NewBuilder(""))
+	h := NewHandler(r, nil, nil)
 	before := h.offeredModels()
 	if h.offeredModels() != before {
 		t.Fatal("nothing changed, so the menu should not be edited")

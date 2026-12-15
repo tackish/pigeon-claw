@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tackish/pigeon-claw/i18n"
 	"github.com/tackish/pigeon-claw/router"
 )
 
@@ -19,9 +20,9 @@ func requestHead(result *router.HandleResult, elapsed time.Duration, delivered b
 	// Claiming success under an empty reply is worse than saying nothing:
 	// the user reads "완료" and goes looking for an answer that was never
 	// sent. Providers can return success with no content.
-	head := "✅ 완료"
+	head := i18n.T("✅ Done")
 	if !delivered {
-		head = "⚠️ 완료 — 응답 내용이 비어 있습니다"
+		head = i18n.T("⚠️ Done — the reply is empty")
 	}
 	parts := []string{head, elapsed.Truncate(time.Second).String()}
 	if result.TotalTokens > 0 {
@@ -35,7 +36,7 @@ func requestHead(result *router.HandleResult, elapsed time.Duration, delivered b
 func formatTools(tools []router.ToolUse, total int) string {
 	if len(tools) == 0 {
 		if total > 0 {
-			return fmt.Sprintf("🔧 tool %d회", total)
+			return "🔧 " + i18n.F("tool ×%d", total)
 		}
 		return ""
 	}

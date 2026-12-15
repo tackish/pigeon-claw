@@ -104,6 +104,9 @@ func writeTempImages(images []ContentPart) ([]string, func()) {
 	}
 }
 
+// imageNoteHeader starts the note withImageNote puts in front of a message.
+const imageNoteHeader = "[Attached image files"
+
 // withImageNote prepends image file paths to the message for agents that
 // open attachments with their own file tools.
 func withImageNote(message string, files []string) string {
@@ -111,7 +114,7 @@ func withImageNote(message string, files []string) string {
 		return message
 	}
 	var sb strings.Builder
-	sb.WriteString("[첨부된 이미지 파일 — 파일 읽기 도구로 확인하세요]\n")
+	sb.WriteString(imageNoteHeader + " — open them with your file reading tool]\n")
 	for _, f := range files {
 		sb.WriteString("- " + f + "\n")
 	}

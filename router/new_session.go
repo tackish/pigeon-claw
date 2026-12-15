@@ -1,12 +1,12 @@
 package router
 
 import (
-	"fmt"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 
-	"github.com/tackish/pigeon-claw/provider"
+	"github.com/tackish/pigeon-claw/i18n"
 	"github.com/tackish/pigeon-claw/session"
 )
 
@@ -44,12 +44,12 @@ func (r *Router) NewSession(channelID, agent, dir string) error {
 func (r *Router) NewNamedSession(channelID, agent, dir, name string) error {
 	known := false
 	for _, p := range r.providers {
-		if _, ok := p.(provider.SessionAware); ok && p.Name() == agent {
+		if p.Name() == agent {
 			known = true
 		}
 	}
 	if !known {
-		return fmt.Errorf("%s 에이전트가 없습니다", agent)
+		return errors.New(i18n.F("no agent %s", agent))
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err

@@ -1,54 +1,18 @@
 # pigeon-claw config
 # Copy to ~/.pigeon-claw/config or run: pigeon-claw init
+#
+# Only the bot token is required. The agent, model and session of each
+# channel are picked in Discord with !model; every installed agent CLI
+# (Claude Code, Codex, Antigravity) is offered there.
 
-# Discord
 DISCORD_TOKEN=
-# ALLOWED_CHANNELS=
-# MENTION_CHANNELS=
 
-# Provider (recommended: claude-cli with Claude Max subscription, no API key needed)
-PROVIDER_PRIORITY=claude-cli,ollama
-
-# Claude CLI (no API key needed, authenticate with: claude login)
-# Default model for claude-cli; each channel can pick its own with !model.
-# CLAUDE_CLI_MODEL=claude-opus-5-5[1m]
-# CLAUDE_CLI_FALLBACK_MODEL=
-
-# Agent switching (like Orca): agent CLIs a channel can switch to with
-# !model, on top of PROVIDER_PRIORITY. "auto" offers every installed one
-# (claude-cli, codex-cli, antigravity-cli); "none" turns it off; or list them.
-# Agents outside PROVIDER_PRIORITY are never used for automatic failover.
-# AGENTS=auto
-# Default models (empty = the CLI's own configured model)
-# CODEX_CLI_MODEL=
-# ANTIGRAVITY_CLI_MODEL=
-
-# ANTHROPIC_MODEL=claude-sonnet-4-20250514
-
-# API Providers (optional)
-# ANTHROPIC_API_KEY=
-# OPENAI_API_KEY=
-# GEMINI_API_KEY=
-
-# Ollama (local fallback)
-# OLLAMA_HOST=http://localhost:11434
-# OLLAMA_MODEL=gemma4:e4b
-
-# Response language (e.g., Korean, Japanese, English)
-# Leave empty to let the LLM decide based on user input
-# RESPONSE_LANGUAGE=Korean (한국어)
-
-# Custom prompt (priority: SYSTEM_PROMPT_FILE > ~/.pigeon-claw/prompt.md > SYSTEM_PROMPT)
-# SYSTEM_PROMPT_FILE=
-# SYSTEM_PROMPT=
-
-# Options
-# MAX_SESSION_MESSAGES=50
-# REQUEST_TIMEOUT=       # none by default; optional limit per API provider call. Agent CLI runs never time out (!cancel stops one)
-# EXEC_TIMEOUT=60s
-# MAX_TOOL_ITERATIONS=30
-# MAX_TOOL_OUTPUT=4000
 # LOG_LEVEL=info
 
-# Usage warnings under replies at 80/90/95% (usage itself is always shown)
+# Written by the bot (!channel, !usage warn on|off, !language); editing by hand works too.
+# ALLOWED_CHANNELS=
+# MENTION_CHANNELS=
 # USAGE_WARNINGS=on
+# LANGUAGE=en
+
+# Your own system prompt goes in ~/.pigeon-claw/prompt.md.

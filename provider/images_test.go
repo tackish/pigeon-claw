@@ -9,7 +9,7 @@ import (
 // The agent's own picture reads reach the chat; a sub-agent's do not, nor
 // files that are not pictures.
 func TestClaudeImageReadsReachTheChat(t *testing.T) {
-	c := NewClaudeCLI("test-model", "")
+	c := NewClaudeCLI("test-model")
 	var images []string
 	onStatus := func(s string) {
 		if p, ok := DecodeImage(s); ok {

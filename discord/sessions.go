@@ -1,7 +1,6 @@
 package discord
 
 import (
-	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bwmarrin/discordgo"
+	"github.com/tackish/pigeon-claw/i18n"
 	"github.com/tackish/pigeon-claw/provider"
 )
 
@@ -80,11 +80,11 @@ func (h *Handler) savedSessionOptions(channelID, agent, dir string, room int) []
 		desc := relativeTime(info.Updated) + " · " + shortPath(info.Cwd)
 		switch r := rank(info); {
 		case r == 0:
-			desc = "지금 세션 · " + desc
+			desc = i18n.T("current session · ") + desc
 		case len(store.ChannelsUsing(agent, info.ID)) > 0:
-			desc = "다른 채널에서 사용 중 · " + desc
+			desc = i18n.T("in use in another channel · ") + desc
 		case r == 1:
-			desc = "같은 폴더 · " + desc
+			desc = i18n.T("same folder · ") + desc
 		}
 		options = append(options, discordgo.SelectMenuOption{
 			Label:       truncate(orDefault(info.Title, info.ID), 100),
@@ -100,14 +100,14 @@ func (h *Handler) savedSessionOptions(channelID, agent, dir string, room int) []
 func (h *Handler) sessionMenu(channelID, agent string) discordgo.SelectMenu {
 	here := h.router.SessionDir(channelID, agent)
 	options := []discordgo.SelectMenuOption{{
-		Label:       "새 세션으로 시작…",
+		Label:       i18n.T("Start a new session…"),
 		Value:       browseValue,
-		Description: truncate("폴더 고르기 · 지금 "+shortPath(here), 100),
+		Description: truncate(i18n.F("Pick a folder · now %s", shortPath(here)), 100),
 	}}
-	placeholder := agentLabel(agent) + " 세션 — 새 세션으로 시작합니다"
+	placeholder := i18n.F("%s session — starts a new one", agentLabel(agent))
 	current, has := h.router.GetSessions().GetOrCreate(channelID).NativeSession(agent)
 	if has {
-		placeholder = agentLabel(agent) + " 세션 — 지금 `" + truncate(current.ID, 9) + "`"
+		placeholder = i18n.F("%s session — now `%s`", agentLabel(agent), truncate(current.ID, 9))
 	}
 	for _, o := range h.savedSessionOptions(channelID, agent, here, maxMenuOptions-len(options)) {
 		o.Default = has && o.Value == current.ID
@@ -126,7 +126,7 @@ func (h *Handler) handleSessionSelect(s *discordgo.Session, i *discordgo.Interac
 		return false
 	}
 	if len(data.Values) == 0 || !h.isAgentName(agent) {
-		h.respondToComponent(s, i, "지난 메뉴입니다. `!model`을 다시 여세요.")
+		h.respondToComponent(s, i, i18n.T("That menu is out of date. Open `!model` again."))
 		return true
 	}
 	if data.Values[0] == browseValue {
@@ -146,7 +146,7 @@ func (h *Handler) handleSessionSelect(s *discordgo.Session, i *discordgo.Interac
 // queueSessionPick puts a session pick in the channel's queue.
 func (h *Handler) queueSessionPick(s *discordgo.Session, channelID, agent, value string) {
 	if _, busy := h.activeRequests.Load(channelID); busy {
-		s.ChannelMessageSend(channelID, "-# 지금 요청이 끝나면 세션을 바꿉니다.")
+		s.ChannelMessageSend(channelID, "-# "+i18n.T("The session changes once the current request is done."))
 	}
 	h.dispatch(s, &discordgo.MessageCreate{Message: &discordgo.Message{
 		ChannelID: channelID,
@@ -173,13 +173,13 @@ func (h *Handler) applySession(channelID, agent, value string) string {
 			dir, name, _ = strings.Cut(folder, nameSep)
 		}
 		if err := h.router.NewNamedSession(channelID, agent, dir, name); err != nil {
-			return "⚠️ 새 세션을 만들지 못했습니다: " + err.Error()
+			return i18n.T("⚠️ Could not start a new session: ") + err.Error()
 		}
 		named := ""
 		if name != "" {
 			named = " **" + name + "**"
 		}
-		return fmt.Sprintf("🆕 이 채널 → 새 **%s** 세션%s · 📁 `%s`. 다음 메시지부터 새 대화입니다.", agentLabel(agent), named, shortPath(dir))
+		return i18n.F("🆕 This channel → new **%s** session%s · 📁 `%s`. A new conversation starts with the next message.", agentLabel(agent), named, shortPath(dir))
 	}
 
 	var info provider.SessionInfo
@@ -194,12 +194,12 @@ func (h *Handler) applySession(channelID, agent, value string) string {
 		}
 	}
 	if info.ID == "" {
-		return "세션을 찾을 수 없습니다. `!model`을 다시 여세요."
+		return i18n.T("Session not found. Open `!model` again.")
 	}
 	moved := h.attachSession(channelID, agent, info.ID, info.Cwd)
 	h.router.GetSessions().GetOrCreate(channelID).SetAgentModel(agent, "", false)
-	return fmt.Sprintf("이 채널 → **%s** 세션 `%s` 을 이어갑니다 · 📁 `%s`%s",
-		agentLabel(agent), truncate(orDefault(info.Title, info.ID), 60), shortPath(info.Cwd), moved)
+	return i18n.F("This channel → continues **%s** session `%s` · 📁 `%s`",
+		agentLabel(agent), truncate(orDefault(info.Title, info.ID), 60), shortPath(info.Cwd)) + moved
 }
 
 // attachSession puts an existing session in agent's slot for this channel.
@@ -221,7 +221,7 @@ func (h *Handler) attachSession(channelID, agent, id, cwd string) string {
 	if len(moved) == 0 {
 		return ""
 	}
-	return " — " + strings.Join(moved, ", ") + " 에서는 연결을 해제했습니다"
+	return i18n.F(" — detached from %s", strings.Join(moved, ", "))
 }
 
 // shortPath shows a path with the home directory as ~ ("" is home).
@@ -240,13 +240,13 @@ func relativeTime(t time.Time) string {
 	d := time.Since(t)
 	switch {
 	case d < time.Minute:
-		return "방금"
+		return i18n.T("just now")
 	case d < time.Hour:
-		return fmt.Sprintf("%d분 전", int(d.Minutes()))
+		return i18n.F("%dm ago", int(d.Minutes()))
 	case d < 24*time.Hour:
-		return fmt.Sprintf("%d시간 전", int(d.Hours()))
+		return i18n.F("%dh ago", int(d.Hours()))
 	case d < 7*24*time.Hour:
-		return fmt.Sprintf("%d일 전", int(d.Hours()/24))
+		return i18n.F("%dd ago", int(d.Hours()/24))
 	}
 	return t.Local().Format("01/02")
 }
