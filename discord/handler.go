@@ -59,6 +59,8 @@ type Handler struct {
 	usage usageTracker
 	// Sessions last offered in a menu, by "agent|id".
 	offered sync.Map
+	// Open folder pickers, by message ID.
+	folders folderBrowses
 	// Requests whose failover waits for a session choice, by message ID.
 	failoverPending sync.Map
 
@@ -1026,7 +1028,8 @@ func (h *Handler) RegisterSlashCommands(s *discordgo.Session) {
 }
 
 func (h *Handler) OnInteraction(s *discordgo.Session, i *discordgo.InteractionCreate) {
-	if i.Type != discordgo.InteractionApplicationCommand && i.Type != discordgo.InteractionMessageComponent {
+	if i.Type != discordgo.InteractionApplicationCommand && i.Type != discordgo.InteractionMessageComponent &&
+		i.Type != discordgo.InteractionModalSubmit {
 		return
 	}
 
@@ -1049,8 +1052,16 @@ func (h *Handler) OnInteraction(s *discordgo.Session, i *discordgo.InteractionCr
 	// Picking from the model menu answers the interaction itself — it must
 	// not go through the deferred-ephemeral path below, which would leave
 	// the click unacknowledged.
+	if i.Type == discordgo.InteractionModalSubmit {
+		if !h.handleFolderModal(s, i) {
+			slog.Warn("unhandled modal", "custom_id", i.ModalSubmitData().CustomID)
+			h.respondToComponent(s, i, "알 수 없는 동작입니다.")
+		}
+		return
+	}
 	if i.Type == discordgo.InteractionMessageComponent {
 		if !h.handleModelSelect(s, i) && !h.handleSwitchButton(s, i) && !h.handleSessionSelect(s, i) &&
+			!h.handleFolderPicker(s, i) &&
 			!h.handleTargetSelect(s, i) && !h.handleHandoffButton(s, i) && !h.handleHandoffSelect(s, i) &&
 			!h.handleUsageWarnOff(s, i) {
 			// An unanswered interaction shows the user a red "This

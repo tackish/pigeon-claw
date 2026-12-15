@@ -57,8 +57,8 @@ func TestModelMenuEndsWithTheAgentsSessions(t *testing.T) {
 	if menu.CustomID != "session:claude-cli" || len(menu.Options) != maxMenuOptions {
 		t.Fatalf("%s with %d options", menu.CustomID, len(menu.Options))
 	}
-	if menu.Options[0].Value != newSessionValue || menu.Options[1].Value != newInFolderValue {
-		t.Fatalf("new sessions come first, got %+v", menu.Options[:2])
+	if menu.Options[0].Value != browseValue {
+		t.Fatalf("a new session comes first, got %+v", menu.Options[0])
 	}
 
 	// Picking a Codex model switches at once and turns the menu to Codex.
@@ -69,8 +69,8 @@ func TestModelMenuEndsWithTheAgentsSessions(t *testing.T) {
 		t.Fatal("the switch waits for something")
 	}
 	menu = sessionRow(t, h)
-	if menu.CustomID != "session:codex-cli" || menu.Options[2].Value != "codex-cli0" {
-		t.Fatalf("menu = %s, %+v", menu.CustomID, menu.Options[2])
+	if menu.CustomID != "session:codex-cli" || menu.Options[1].Value != "codex-cli0" {
+		t.Fatalf("menu = %s, %+v", menu.CustomID, menu.Options[1])
 	}
 
 	// An older session stays in the menu, selected, once it is in use.
@@ -78,17 +78,24 @@ func TestModelMenuEndsWithTheAgentsSessions(t *testing.T) {
 		t.Fatal(text)
 	}
 	menu = sessionRow(t, h)
-	if o := menu.Options[2]; o.Value != "codex-cli50" || !o.Default {
+	if o := menu.Options[1]; o.Value != "codex-cli50" || !o.Default {
 		t.Fatalf("session in use = %+v", o)
 	}
 
-	h.applySession("ch", "codex-cli", newInFolderValue)
+	// A new session in a folder chosen in the folder picker works there,
+	// and the other way back to the menu still offers the picker.
+	dir := t.TempDir()
+	if text := h.applySession("ch", "codex-cli", newInDirPrefix+dir); !strings.Contains(text, "새") {
+		t.Fatal(text)
+	}
 	if _, has := h.router.GetSessions().GetOrCreate("ch").NativeSession("codex-cli"); has {
 		t.Fatal("a new session was picked, but the old one is still attached")
 	}
-	// Already in its own folder: one kind of new session is enough.
-	if o := sessionRow(t, h).Options; o[1].Value == newInFolderValue {
-		t.Fatalf("options = %+v", o[:2])
+	if got := h.router.SessionDir("ch", "codex-cli"); got != dir {
+		t.Fatalf("works in %q, want %q", got, dir)
+	}
+	if o := sessionRow(t, h).Options; o[0].Value != browseValue {
+		t.Fatalf("options = %+v", o[0])
 	}
 }
 

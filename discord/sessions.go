@@ -18,9 +18,8 @@ import (
 // agent whose sessions it lists follows.
 const sessionSelectPrefix = "session:"
 
-// New sessions in the session menu: in the folder being worked in
-// (newSessionValue) or in the agent's own folder.
-const newInFolderValue = "__folder__"
+// A new session starts in a folder chosen in the folder picker
+// (browseValue), which opens on the folder the channel works in.
 
 // internalSession marks a queued pick from the session menu, "<agent>
 // <value>"; never typed by a user.
@@ -99,19 +98,12 @@ func (h *Handler) savedSessionOptions(channelID, agent, dir string, room int) []
 // sessionMenu is the menu of agent's sessions for the channel: new ones
 // first, then the saved ones.
 func (h *Handler) sessionMenu(channelID, agent string) discordgo.SelectMenu {
-	here, own := h.router.SessionDir(channelID, agent), h.router.AgentFolder(agent)
+	here := h.router.SessionDir(channelID, agent)
 	options := []discordgo.SelectMenuOption{{
-		Label:       "새 세션으로 시작",
-		Value:       newSessionValue,
-		Description: truncate("지금 폴더에서 · "+shortPath(here), 100),
+		Label:       "새 세션으로 시작…",
+		Value:       browseValue,
+		Description: truncate("폴더 고르기 · 지금 "+shortPath(here), 100),
 	}}
-	if filepath.Clean(here) != own {
-		options = append(options, discordgo.SelectMenuOption{
-			Label:       "새 세션으로 시작 (전용 폴더)",
-			Value:       newInFolderValue,
-			Description: truncate(shortPath(own), 100),
-		})
-	}
 	placeholder := agentLabel(agent) + " 세션 — 새 세션으로 시작합니다"
 	current, has := h.router.GetSessions().GetOrCreate(channelID).NativeSession(agent)
 	if has {
@@ -137,21 +129,30 @@ func (h *Handler) handleSessionSelect(s *discordgo.Session, i *discordgo.Interac
 		h.respondToComponent(s, i, "지난 메뉴입니다. `!model`을 다시 여세요.")
 		return true
 	}
+	if data.Values[0] == browseValue {
+		h.openFolderPicker(s, i, agent)
+		return true
+	}
 	if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
 		Type: discordgo.InteractionResponseDeferredMessageUpdate,
 	}); err != nil {
 		slog.Warn("interaction ack failed", "error", err)
 	}
-	if _, busy := h.activeRequests.Load(i.ChannelID); busy {
-		s.ChannelMessageSend(i.ChannelID, "-# 지금 요청이 끝나면 세션을 바꿉니다.")
-	}
-	h.dispatch(s, &discordgo.MessageCreate{Message: &discordgo.Message{
-		ChannelID: i.ChannelID,
-		Content:   internalSession + agent + " " + data.Values[0],
-		Author:    &discordgo.User{},
-	}}, false)
+	h.queueSessionPick(s, i.ChannelID, agent, data.Values[0])
 	h.redrawPicker(s, i)
 	return true
+}
+
+// queueSessionPick puts a session pick in the channel's queue.
+func (h *Handler) queueSessionPick(s *discordgo.Session, channelID, agent, value string) {
+	if _, busy := h.activeRequests.Load(channelID); busy {
+		s.ChannelMessageSend(channelID, "-# 지금 요청이 끝나면 세션을 바꿉니다.")
+	}
+	h.dispatch(s, &discordgo.MessageCreate{Message: &discordgo.Message{
+		ChannelID: channelID,
+		Content:   internalSession + agent + " " + value,
+		Author:    &discordgo.User{},
+	}}, false)
 }
 
 // runSessionPick applies a queued pick. Runs in the channel's queue slot.
@@ -166,10 +167,10 @@ func (h *Handler) runSessionPick(s *discordgo.Session, m *discordgo.MessageCreat
 // applySession puts the channel on agent with the session picked, and
 // returns what to tell the user.
 func (h *Handler) applySession(channelID, agent, value string) string {
-	if value == newSessionValue || value == newInFolderValue {
+	if folder, picked := strings.CutPrefix(value, newInDirPrefix); value == newSessionValue || picked {
 		dir := h.router.SessionDir(channelID, agent)
-		if value == newInFolderValue {
-			dir = h.router.AgentFolder(agent)
+		if picked {
+			dir = folder
 		}
 		if err := h.router.NewSession(channelID, agent, dir); err != nil {
 			return "⚠️ 새 세션을 만들지 못했습니다: " + err.Error()

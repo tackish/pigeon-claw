@@ -10,8 +10,8 @@ import (
 	"github.com/tackish/pigeon-claw/session"
 )
 
-// sessionsRootName is the folder in the home directory where sessions
-// started in their agent's own folder work, one subfolder per agent.
+// sessionsRootName is the folder in the home directory where older
+// versions started sessions in their agent's own folder, one per agent.
 const sessionsRootName = "pigeon-claw-sessions"
 
 func sessionsRoot() string {
@@ -56,8 +56,10 @@ func (r *Router) NewSession(channelID, agent, dir string) error {
 }
 
 // StartDir is the folder a new session of agent starts in on this channel:
-// where the channel last worked — or, for a channel working under
-// ~/pigeon-claw-sessions, the agent's own folder there.
+// where the channel last worked — a session's own folder included, so an
+// agent switched to there sees the same files. Only a channel left in one
+// of the agents' folders themselves (as older versions did) moves to the
+// new agent's.
 func (r *Router) StartDir(channelID, agent string) string {
 	return startDir(r.sessions.GetOrCreate(channelID), agent)
 }
