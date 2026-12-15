@@ -88,19 +88,21 @@ Write what you want done. While the agent works:
 
 ```
 ✅ Done | 2m5s | 1.5k tokens
-🤖 Claude Code · claude-opus-5-5[1m]
+🤖 Claude Code · claude-opus-5-5[1m] · 🧠 high
 🧵 session 322b8c1d · 📁 ~/work/app
 📊 Claude 7d 84% ⚠️ · Codex 30d 25%
 ```
 
 Runs have no time limit. `!cancel` stops one. A run of 3 minutes or more mentions you when it ends.
 
-### `!model` — agent, model, session
+### `!model` — agent, model, effort, session
 
-One menu for everything:
+One menu for everything. On top it says what answers this channel — agent, model, effort, session — and whether a request is running on it or still finishing on what you had before.
 
-1. **A model menu per agent.** Pick a model and the channel switches to that agent at once. Only the picked agent answers, even when it is out of quota; nothing moves to another agent by itself. The lists come live from each CLI.
-2. **The last menu is the current agent's sessions.**
+1. **A button per agent**; the green one is in use. Press another and the channel switches at once, to the model it last had there. Only that agent answers, even when it is out of quota; nothing moves to another agent by itself.
+2. **Its models**, listed live by the CLI.
+3. **Effort** — how hard the model thinks, as a row of steps from the levels that model has (`low` … `max`, `ultra` on some Codex models). Blue is the default, green your pick; press green again for the default. Pressing one while a request runs is fine: that request finishes as it started, the next one uses the new level. Models without the setting don't show the steps; Antigravity has it in the model's name (`…-high`).
+4. **Its sessions.**
    - **Start a new session…**: a fresh conversation in a folder you pick, like in Finder:
 
      ```
@@ -122,7 +124,7 @@ Starting a new session resets only that agent; the channel's other agents keep t
 
 `!handoff gpt-5.5` (or `!handoff codex`, or no argument for a menu): the current agent writes a handoff note — goal, state, decisions, next steps — and the next agent gets it with your next message. If the current agent can't answer (e.g. out of quota), the conversation log stands in for the note.
 
-`!model` only switches; nothing is handed over.
+`!model` only switches; nothing is handed over. Wherever the channel changes agent — here, or with a switch button — the effort steps come with the message.
 
 ### When an agent can't answer
 
@@ -140,7 +142,7 @@ Every agent's subscription usage is read every 5 minutes and after replies. It i
 
 | Command | What it does |
 |---|---|
-| `!model` | Pick the agent, model and session, or start a new session |
+| `!model` | Pick the agent, model, effort and session, or start a new session |
 | `!handoff [model]` | Hand the work over with a note from the current agent |
 | `!compact` | Have the agent summarize the session and carry on from the summary (fewer tokens per request) |
 | `!cancel` | Stop the running request and the queue (`!cancel all` also stops Codex sub-agents) |

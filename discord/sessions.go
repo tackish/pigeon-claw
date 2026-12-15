@@ -90,6 +90,7 @@ func (h *Handler) savedSessionOptions(channelID, agent, dir string, room int) []
 			Label:       truncate(orDefault(info.Title, info.ID), 100),
 			Value:       info.ID,
 			Description: truncate(desc, 100),
+			Emoji:       &discordgo.ComponentEmoji{Name: "🧵"},
 		})
 	}
 	return options
@@ -103,6 +104,7 @@ func (h *Handler) sessionMenu(channelID, agent string) discordgo.SelectMenu {
 		Label:       i18n.T("Start a new session…"),
 		Value:       browseValue,
 		Description: truncate(i18n.F("Pick a folder · now %s", shortPath(here)), 100),
+		Emoji:       &discordgo.ComponentEmoji{Name: "🆕"},
 	}}
 	placeholder := i18n.F("%s session — starts a new one", agentLabel(agent))
 	current, has := h.router.GetSessions().GetOrCreate(channelID).NativeSession(agent)

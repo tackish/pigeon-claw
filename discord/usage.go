@@ -431,7 +431,11 @@ func (h *Handler) whoLine(channelID string, result *router.HandleResult) string 
 	if model == "" {
 		label = h.agentModelName(channelID, result.Provider, "", true)
 	}
-	return "🤖 " + agentLabel(result.Provider) + " · " + label
+	who := "🤖 " + agentLabel(result.Provider) + " · " + label
+	if result.Effort != "" {
+		who += " · 🧠 " + result.Effort
+	}
+	return who
 }
 
 // whereLine names the agent's session and the folder it ran in — the
@@ -531,7 +535,7 @@ func (h *Handler) handleSwitchButton(s *discordgo.Session, i *discordgo.Interact
 		h.respondToComponent(s, i, err.Error())
 		return true
 	}
-	h.respondToComponent(s, i, text)
+	h.respondWith(s, i, &discordgo.MessageSend{Content: "-# " + text, Components: h.effortOnly(i.ChannelID, agent)})
 	return true
 }
 

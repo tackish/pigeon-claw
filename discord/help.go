@@ -8,7 +8,7 @@ import (
 
 // helpRows are the commands !help lists, with what each does.
 var helpRows = [][2]string{
-	{"`!model`", "Pick this channel's agent, model and session from a menu, or start a new session (another agent does not get the conversation)"},
+	{"`!model`", "Pick this channel's agent, model, effort and session from a menu, or start a new session (another agent does not get the conversation)"},
 	{"`!handoff [model]`", "The current agent writes a handoff note and hands over to that model (no model: pick from a list)"},
 	{"`!reset`", "Start this channel's session over"},
 	{"`!cancel`", "Cancel the running request and the queue (`!cancel all`: Codex sub-agents too)"},

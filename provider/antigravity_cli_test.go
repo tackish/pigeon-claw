@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -144,7 +145,7 @@ func TestAntigravityCommandLine(t *testing.T) {
 
 func TestParseAntigravityModels(t *testing.T) {
 	models := parseAntigravityModels("Fetching available models...\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\n")
-	if len(models) != 2 || models[0] != (ModelInfo{ID: "gemini-4-hydrogen-high", Desc: "Gemini 4 Hydrogen (High)"}) {
+	if len(models) != 2 || !reflect.DeepEqual(models[0], ModelInfo{ID: "gemini-4-hydrogen-high", Desc: "Gemini 4 Hydrogen (High)"}) {
 		t.Fatalf("models = %+v", models)
 	}
 }

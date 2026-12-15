@@ -58,12 +58,12 @@ func TestCodexStreamParsesARun(t *testing.T) {
 }
 
 func TestCodexArgs(t *testing.T) {
-	got := strings.Join(codexArgs("", "gpt-6-luna", []string{"/tmp/a.png"}), " ")
+	got := strings.Join(codexArgs("", "gpt-6-luna", "", []string{"/tmp/a.png"}), " ")
 	want := "exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -m gpt-6-luna -i /tmp/a.png -"
 	if got != want {
 		t.Fatalf("new session args\n got %s\nwant %s", got, want)
 	}
-	got = strings.Join(codexArgs("thread-1", "", nil), " ")
+	got = strings.Join(codexArgs("thread-1", "", "", nil), " ")
 	want = "exec resume --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox thread-1 -"
 	if got != want {
 		t.Fatalf("resume args\n got %s\nwant %s", got, want)

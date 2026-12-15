@@ -70,6 +70,9 @@ type Session struct {
 	// Models holds this channel's model per agent. Absent means the
 	// agent's configured default.
 	Models map[string]string `json:"models,omitempty"`
+	// Efforts holds how hard each agent's model thinks in this channel.
+	// Absent means the agent's default.
+	Efforts map[string]string `json:"efforts,omitempty"`
 	// LastDir is the folder the channel's last agent turn ran in. pigeon-
 	// claw never picks a folder: a resumed session runs where it was
 	// started. A new session starts here, so an agent taking over works on
@@ -313,6 +316,30 @@ func (sess *Session) ModelFor(agent string) string {
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
 	return sess.Models[agent]
+}
+
+// SetEffort sets how hard agent's model thinks in this channel ("" = its
+// default).
+func (sess *Session) SetEffort(agent, effort string) {
+	sess.mu.Lock()
+	if effort == "" {
+		delete(sess.Efforts, agent)
+	} else {
+		if sess.Efforts == nil {
+			sess.Efforts = map[string]string{}
+		}
+		sess.Efforts[agent] = effort
+	}
+	sess.mu.Unlock()
+	sess.save()
+}
+
+// EffortFor returns this channel's thinking level for agent, "" for its
+// default.
+func (sess *Session) EffortFor(agent string) string {
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+	return sess.Efforts[agent]
 }
 
 // NativeSession returns agent's session in this channel. ok is false when

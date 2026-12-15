@@ -226,6 +226,7 @@ func (r *Router) WriteHandoff(ctx context.Context, channelID, target string, onS
 		KeepPrompt:   native.Attached,
 		Dir:          sessionDir(p, sess, native, true),
 		Model:        sess.ModelFor(from),
+		Effort:       sess.EffortFor(from),
 		OnStatus:     onStatus,
 		Message:      withHandoff(sess.Between(native.Synced, 0), handoffPrompt(target), false),
 	}

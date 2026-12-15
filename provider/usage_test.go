@@ -74,10 +74,10 @@ func TestPastResetsAreZeroed(t *testing.T) {
 
 func TestTomlTopLevelModel(t *testing.T) {
 	data := "# comment\nmodel = \"gpt-test\"\nmodel_reasoning_effort = \"high\"\n\n[profiles.fast]\nmodel = \"other\"\n"
-	if got := tomlTopLevelModel(data); got != "gpt-test" {
+	if got := tomlTopLevel(data, "model"); got != "gpt-test" {
 		t.Fatalf("got %q", got)
 	}
-	if got := tomlTopLevelModel("[profiles.x]\nmodel = \"other\"\n"); got != "" {
+	if got := tomlTopLevel("[profiles.x]\nmodel = \"other\"\n", "model"); got != "" {
 		t.Fatalf("a table's model is not the default: %q", got)
 	}
 }

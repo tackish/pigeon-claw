@@ -73,6 +73,7 @@ func (c *CodexCLI) sendViaServer(ctx context.Context, req SessionRequest) (*Resp
 	if model == "" {
 		model = c.Model()
 	}
+	effort := c.effortFor(req.Effort, model)
 	// The server is shared by every channel; a channel's environment
 	// (PIGEON_OUTBOX) goes in as a per-thread config override.
 	cfg := map[string]any{}
@@ -169,9 +170,9 @@ func (c *CodexCLI) sendViaServer(ctx context.Context, req SessionRequest) (*Resp
 		r.adoptRunningWorkers(ctx)
 	}
 
-	slog.Info("codex turn", "thread", r.thread, "model", started.Model)
+	slog.Info("codex turn", "thread", r.thread, "model", started.Model, "effort", effort)
 	r.mu.Lock()
-	err = r.startTurnLocked(ctx, textInput(req.Message, images), model)
+	err = r.startTurnLocked(ctx, textInput(req.Message, images), model, effort)
 	r.mu.Unlock()
 	if err != nil {
 		return nil, fmt.Errorf("codex app server: turn/start: %w", err)
@@ -228,10 +229,13 @@ func (r *codexRun) adoptRunningWorkers(ctx context.Context) {
 	}
 }
 
-func (r *codexRun) startTurnLocked(ctx context.Context, input []map[string]any, model string) error {
+func (r *codexRun) startTurnLocked(ctx context.Context, input []map[string]any, model, effort string) error {
 	params := map[string]any{"threadId": r.thread, "input": input}
 	if model != "" {
 		params["model"] = model
+	}
+	if effort != "" {
+		params["effort"] = effort // holds for the turns after it, too
 	}
 	raw, err := r.call(ctx, "turn/start", params)
 	if err != nil {
@@ -266,7 +270,7 @@ func (r *codexRun) steer(text string) bool {
 			return true
 		}
 	}
-	return r.startTurnLocked(ctx, textInput(text, nil), "") == nil
+	return r.startTurnLocked(ctx, textInput(text, nil), "", "") == nil
 }
 
 func (r *codexRun) loop(ctx context.Context) (*Response, error) {
@@ -573,7 +577,7 @@ func (r *codexRun) reportLocked(ctx context.Context) {
 		msg += fmt.Sprintf(" %d more are still running; don't wait for them — report what is done so far. You will be told when they finish.", running)
 	}
 	r.status(i18n.T("📨 Asked the agent to report on workers: ") + strings.Join(names, ", "))
-	if err := r.startTurnLocked(ctx, textInput(msg, nil), ""); err != nil {
+	if err := r.startTurnLocked(ctx, textInput(msg, nil), "", ""); err != nil {
 		slog.Warn("codex report turn failed", "thread", r.thread, "error", err)
 	}
 }

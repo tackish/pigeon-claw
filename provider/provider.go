@@ -101,7 +101,10 @@ type SessionRequest struct {
 	// Model for this turn; empty means the provider's configured model.
 	// Chosen per channel, so it is passed per call rather than set on
 	// the shared provider.
-	Model    string
+	Model string
+	// Effort is how hard the model thinks on this turn, one of the levels
+	// the agent lists for it (see EffortLister); empty means its default.
+	Effort   string
 	OnStatus StatusCallback
 	// Dir is where the agent runs; empty means the home directory. A
 	// session taken over from a project runs in that project.
@@ -117,6 +120,11 @@ type SessionRequest struct {
 type ModelInfo struct {
 	ID   string
 	Desc string
+	// Efforts are the thinking levels the model has, lowest first; none
+	// if it has no such setting. DefaultEffort is the model's own choice,
+	// when the CLI names it.
+	Efforts       []string
+	DefaultEffort string
 }
 
 // ModelLister is implemented by agents that can enumerate their models at

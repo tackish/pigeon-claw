@@ -19,6 +19,10 @@ import (
 // The provider name follows it: "model:claude-cli".
 const modelSelectPrefix = "model:"
 
+// agentButtonPrefix marks a button of the picker's agent row; the agent
+// follows.
+const agentButtonPrefix = "agent:"
+
 // modelDefaultValue clears the model override. Discord rejects an empty
 // option value, so the menu carries this sentinel instead.
 const modelDefaultValue = "__default__"
@@ -202,8 +206,8 @@ func (h *Handler) offeredModels() string {
 // maxMenuOptions is Discord's limit on options in one select menu.
 const maxMenuOptions = 25
 
-// sendModelPicker shows which agent and model this channel uses, with a
-// menu per provider to switch. Like picking an agent in Orca: the choice
+// sendModelPicker shows which agent and model this channel uses, with
+// buttons and menus to change them. Like picking an agent in Orca: the choice
 // belongs to the channel.
 func (h *Handler) sendModelPicker(s *discordgo.Session, channelID string) {
 	build := func() *discordgo.MessageSend { return h.modelPicker(channelID) }
@@ -213,126 +217,138 @@ func (h *Handler) sendModelPicker(s *discordgo.Session, channelID string) {
 	}
 }
 
-// modelPicker renders the picker: the agent and model in use now, the
-// model each agent is mapped to in this channel, and a menu per provider.
-// Last comes the menu of the current agent's sessions. It is redrawn after every pick, so it always shows the stored mapping
-// rather than whatever was clicked last.
+// modelPicker renders the picker. On top, what answers this channel: agent,
+// model, thinking level, session, and whether a request is running on it.
+// Below, a button per agent with the one in use lit, then what that agent
+// alone has - a menu of models, a toggle of thinking levels, a menu of
+// sessions: five rows at most, Discord's limit. It is redrawn
+// after every pick, so it shows the stored settings rather than whatever was
+// clicked last.
 func (h *Handler) modelPicker(channelID string) *discordgo.MessageSend {
 	current := h.router.AgentFor(channelID)
-	natives := h.router.GetSessions().GetOrCreate(channelID).NativeSessions()
+	var active provider.Provider
+	var buttons []discordgo.MessageComponent
+	var others []string
+	for _, p := range h.router.GetProviders() {
+		b := discordgo.Button{Label: agentLabel(p.Name()), Style: discordgo.SecondaryButton, CustomID: agentButtonPrefix + p.Name()}
+		if p.Name() == current {
+			active = p
+			b.Style = discordgo.SuccessButton
+			b.Emoji = &discordgo.ComponentEmoji{Name: "✅"}
+		} else if usage := h.usageShort(p.Name()); usage != "" {
+			others = append(others, agentLabel(p.Name())+" "+usage)
+		}
+		if len(buttons) < 5 { // Discord's limit for one row
+			buttons = append(buttons, b)
+		}
+	}
+	if active == nil {
+		return &discordgo.MessageSend{Content: i18n.T("No agent is installed.")}
+	}
 
 	var sb strings.Builder
-	for _, p := range h.router.GetProviders() {
-		if p.Name() == current {
-			sb.WriteString(i18n.F("**Now**: **%s** · `%s`", agentLabel(p.Name()), h.modelName(channelID, p)) + "\n")
-		}
-	}
-	sb.WriteString(i18n.T("**Model per agent** (this channel)") + "\n")
-	for _, p := range h.router.GetProviders() {
-		marker := "- "
-		if p.Name() == current {
-			marker = "- ▶ "
-		}
-		line := fmt.Sprintf("%s%s: `%s`", marker, agentLabel(p.Name()), h.modelName(channelID, p))
-		if n, ok := natives[p.Name()]; ok {
-			line += " · " + i18n.F("session `%s`", truncate(n.ID, 8))
-		}
-		if pr, ok := p.(provider.PlanReporter); ok {
-			if plan := pr.Plan(); plan != "" {
-				line += " · " + i18n.F("plan `%s`", plan)
-			}
-		}
-		if limits, _ := h.usage.get(p.Name()); len(limits) > 0 {
-			line += " · 📊 " + formatLimitsShort(limits)
-			if h.usage.peak(p.Name()) >= limitWarnPercent {
-				line += " ⚠️"
-			}
-		}
+	sb.WriteString("### " + i18n.F("✅ %s answers this channel", agentLabel(current)) + "\n")
+	sb.WriteString("🤖 `" + h.modelName(channelID, active) + "`\n")
+	if line := h.effortLine(channelID, active); line != "" {
 		sb.WriteString(line + "\n")
 	}
-	sb.WriteString("-# " + i18n.T("Picking from a menu switches to that agent and saves the model for it. Changing only the model keeps the same session; to carry the context to another agent, use `!handoff <model>`.") + "\n")
-	if h.isAgentName(current) {
-		sb.WriteString("-# " + i18n.F("The bottom menu starts a new **%s** session or continues another one. Don't use the same session in a terminal at the same time.", agentLabel(current)) + "\n")
+	var facts []string
+	if n, ok := h.router.GetSessions().GetOrCreate(channelID).NativeSession(current); ok {
+		facts = append(facts, "🧵 "+i18n.F("session `%s`", truncate(n.ID, 9)))
+	} else if h.isAgentName(current) {
+		facts = append(facts, "🧵 "+i18n.T("a new session with the next message"))
 	}
-
-	// Discord allows at most 5 action rows per message.
-	maxRows := 5
-	if h.isAgentName(current) {
-		maxRows-- // the session menu
+	if pr, ok := active.(provider.PlanReporter); ok {
+		if plan := pr.Plan(); plan != "" {
+			facts = append(facts, i18n.F("plan `%s`", plan))
+		}
 	}
-	var rows []discordgo.MessageComponent
-	for _, p := range h.router.GetProviders() {
-		if len(rows) >= maxRows {
-			break
-		}
-		active := p.Name() == current
-		model := h.channelModel(channelID, p)
-		choices, allowUnset := choicesFor(p)
-
-		options := make([]discordgo.SelectMenuOption, 0, len(choices)+2)
-		// Offered only where an unset model means something. On the HTTP
-		// API the model field is required, so picking "unset" there would
-		// break every later request.
-		if allowUnset {
-			options = append(options, discordgo.SelectMenuOption{
-				Label:       modelDefaultLabel(),
-				Value:       modelDefaultValue,
-				Description: i18n.T("No model set: follow the CLI's own setting"),
-				Default:     active && model == "",
-			})
-		}
-		known := false
-		for _, c := range choices {
-			if len(options) >= maxMenuOptions-1 {
-				break
-			}
-			if c.ID == model {
-				known = true
-			}
-			options = append(options, discordgo.SelectMenuOption{
-				Label:       c.Name,
-				Value:       c.ID,
-				Description: truncate(c.Desc, 100),
-				// Only the channel's own agent shows a selection —
-				// a preselected entry on another agent's menu would
-				// read as if that agent were in use. Its mapped model
-				// is in the placeholder instead.
-				Default: active && c.ID == model,
-			})
-		}
-		// A model set in the config or earlier may not be in the list —
-		// keep it visible so the menu shows what is actually running.
-		if !known && model != "" {
-			options = append(options, discordgo.SelectMenuOption{
-				Label:       model,
-				Value:       model,
-				Description: i18n.T("The model saved for this channel"),
-				Default:     active,
-			})
-		}
-		if len(options) == 0 {
-			continue
-		}
-
-		placeholder := i18n.F("Switch to %s… (saved model: %s)", agentLabel(p.Name()), modelLabel(p, model))
-		if active {
-			placeholder = i18n.F("Pick a %s model", agentLabel(p.Name()))
-		}
-		rows = append(rows, discordgo.ActionsRow{
-			Components: []discordgo.MessageComponent{
-				discordgo.SelectMenu{
-					CustomID:    modelSelectPrefix + p.Name(),
-					Placeholder: truncate(placeholder, 150),
-					Options:     options,
-				},
-			},
-		})
+	if usage := h.usageShort(current); usage != "" {
+		facts = append(facts, "📊 "+usage)
 	}
+	if len(facts) > 0 {
+		sb.WriteString(strings.Join(facts, " · ") + "\n")
+	}
+	if name := h.otherRun(channelID); name != "" {
+		sb.WriteString(i18n.F("⏳ The request running now finishes on %s. The above applies from the next one.", name) + "\n")
+	} else if _, busy := h.router.Running(channelID); busy {
+		sb.WriteString(i18n.T("⏳ Running a request on this now") + "\n")
+	} else {
+		sb.WriteString(i18n.T("🟢 Ready — your next message runs on this") + "\n")
+	}
+	if len(others) > 0 {
+		sb.WriteString("-# " + i18n.F("Other agents: %s", strings.Join(others, " · ")) + "\n")
+	}
+	sb.WriteString("-# " + i18n.T("The green button is the agent in use; press another to switch. The conversation does not come along (`!handoff` takes it). Don't use the same session in a terminal at the same time.") + "\n")
 
+	rows := []discordgo.MessageComponent{discordgo.ActionsRow{Components: buttons}}
+	if menu, ok := h.modelMenu(channelID, active); ok {
+		rows = append(rows, discordgo.ActionsRow{Components: []discordgo.MessageComponent{menu}})
+	}
+	rows = append(rows, h.effortButtons(channelID, active, effortButtonPrefix)...) // at most two
 	if h.isAgentName(current) {
 		rows = append(rows, discordgo.ActionsRow{Components: []discordgo.MessageComponent{h.sessionMenu(channelID, current)}})
 	}
 	return &discordgo.MessageSend{Content: sb.String(), Components: rows}
+}
+
+// usageShort is an agent's usage with a mark when it runs low, "" if unknown.
+func (h *Handler) usageShort(agent string) string {
+	limits, _ := h.usage.get(agent)
+	text := formatLimitsShort(limits)
+	if text != "" && h.usage.peak(agent) >= limitWarnPercent {
+		text += " ⚠️"
+	}
+	return text
+}
+
+// modelMenu lists p's models with the channel's selected; ok is false when
+// there are none to offer.
+func (h *Handler) modelMenu(channelID string, p provider.Provider) (menu discordgo.SelectMenu, ok bool) {
+	model := h.channelModel(channelID, p)
+	choices, allowUnset := choicesFor(p)
+	robot := &discordgo.ComponentEmoji{Name: "🤖"}
+
+	options := make([]discordgo.SelectMenuOption, 0, len(choices)+2)
+	if allowUnset {
+		options = append(options, discordgo.SelectMenuOption{
+			Label:       truncate(modelLabel(p, ""), 100),
+			Value:       modelDefaultValue,
+			Description: i18n.T("No model set: follow the CLI's own setting"),
+			Emoji:       robot,
+			Default:     model == "",
+		})
+	}
+	known := false
+	for _, c := range choices {
+		if len(options) >= maxMenuOptions-1 {
+			break
+		}
+		known = known || c.ID == model
+		options = append(options, discordgo.SelectMenuOption{
+			Label:       c.Name,
+			Value:       c.ID,
+			Description: truncate(c.Desc, 100),
+			Emoji:       robot,
+			Default:     c.ID == model,
+		})
+	}
+	// A model set in the config or earlier may not be in the list — keep it
+	// visible so the menu shows what is actually running.
+	if !known && model != "" {
+		options = append(options, discordgo.SelectMenuOption{
+			Label:       model,
+			Value:       model,
+			Description: i18n.T("The model saved for this channel"),
+			Emoji:       robot,
+			Default:     true,
+		})
+	}
+	return discordgo.SelectMenu{
+		CustomID:    modelSelectPrefix + p.Name(),
+		Placeholder: i18n.F("Pick a %s model", agentLabel(p.Name())),
+		Options:     options,
+	}, len(options) > 0
 }
 
 // redrawPicker shows the picker as it is now in place of the one picked from.
@@ -375,14 +391,7 @@ func (h *Handler) handleModelSelect(s *discordgo.Session, i *discordgo.Interacti
 		model = "" // clear the override; the provider picks for itself
 	}
 
-	// Redraw the picker in place so it shows the new mapping. Listing an
-	// agent's models can outlast Discord's 3-second window, so the update
-	// is deferred and the message edited after.
-	if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-		Type: discordgo.InteractionResponseDeferredMessageUpdate,
-	}); err != nil {
-		slog.Warn("interaction ack failed", "error", err)
-	}
+	h.ackRedraw(s, i)
 	text, err := h.switchModel(i.ChannelID, providerName, model, true)
 	if err != nil {
 		s.ChannelMessageSend(i.ChannelID, "-# ⚠️ "+err.Error())
@@ -391,6 +400,40 @@ func (h *Handler) handleModelSelect(s *discordgo.Session, i *discordgo.Interacti
 	h.redrawPicker(s, i)
 	s.ChannelMessageSend(i.ChannelID, "-# "+text)
 	return true
+}
+
+// handleAgentButton applies a press in the picker's agent row: the channel
+// moves to that agent, on the model it last had here. Returns false when the
+// interaction is not one.
+func (h *Handler) handleAgentButton(s *discordgo.Session, i *discordgo.InteractionCreate) bool {
+	agent, ok := strings.CutPrefix(i.MessageComponentData().CustomID, agentButtonPrefix)
+	if !ok {
+		return false
+	}
+	h.ackRedraw(s, i)
+	if agent == h.router.AgentFor(i.ChannelID) {
+		h.redrawPicker(s, i) // in use already; bring the menu up to date
+		return true
+	}
+	text, err := h.switchModel(i.ChannelID, agent, "", false)
+	if err != nil {
+		s.ChannelMessageSend(i.ChannelID, "-# ⚠️ "+err.Error())
+		return true
+	}
+	h.redrawPicker(s, i)
+	s.ChannelMessageSend(i.ChannelID, "-# "+text)
+	return true
+}
+
+// ackRedraw answers an interaction whose message is redrawn after. Listing
+// an agent's models can outlast Discord's 3-second window, so the update is
+// deferred and the message edited later.
+func (h *Handler) ackRedraw(s *discordgo.Session, i *discordgo.InteractionCreate) {
+	if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseDeferredMessageUpdate,
+	}); err != nil {
+		slog.Warn("interaction ack failed", "error", err)
+	}
 }
 
 // switchModel points channelID at an agent and, if setModel, a model on
@@ -417,7 +460,11 @@ func (h *Handler) switchModel(channelID, providerName, model string, setModel bo
 	slog.Info("channel model changed", "channel", channelID, "provider", providerName,
 		"model", model, "set_model", setModel)
 
-	text := i18n.F("This channel → **%s** · `%s`", agentLabel(providerName), h.modelName(channelID, target))
+	dropped := h.fitEffort(channelID, providerName)
+	text := i18n.F("✅ This channel now runs **%s** · %s", agentLabel(providerName), h.setupName(channelID, target))
+	if dropped != "" {
+		text += i18n.F(" (this model has no effort `%s`, so it is back to the default)", dropped)
+	}
 	if n, ok := sess.NativeSession(providerName); ok {
 		text += i18n.F(" — continues this channel's %s session `%s…`", agentLabel(providerName), truncate(n.ID, 8))
 	} else {
@@ -426,9 +473,7 @@ func (h *Handler) switchModel(channelID, providerName, model string, setModel bo
 	if previous != providerName {
 		text += i18n.T(" (the conversation does not come along — `!handoff` takes it)")
 	}
-	if _, busy := h.activeRequests.Load(channelID); busy && previous != providerName {
-		text += i18n.F(" · %s finishes the request running now; the switch applies from the next message (`!cancel` stops it)", agentLabel(previous))
-	}
+	text += h.afterRun(channelID)
 	return text, nil
 }
 

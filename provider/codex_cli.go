@@ -92,7 +92,7 @@ func (c *CodexCLI) sendViaExec(ctx context.Context, req SessionRequest) (*Respon
 	if model == "" {
 		model = c.Model()
 	}
-	args := codexArgs(req.SessionID, model, images)
+	args := codexArgs(req.SessionID, model, c.effortFor(req.Effort, model), images)
 
 	cmd := exec.CommandContext(ctx, FindCodexBin(), args...)
 	cmd.Dir = workDir(req.Dir)
@@ -141,7 +141,7 @@ func (c *CodexCLI) sendViaExec(ctx context.Context, req SessionRequest) (*Respon
 // Approvals and the sandbox are bypassed for the same reason claude-cli
 // runs with --dangerously-skip-permissions: nobody is at the terminal to
 // approve anything, and pigeon-claw exists to give the agent the machine.
-func codexArgs(sessionID, model string, images []string) []string {
+func codexArgs(sessionID, model, effort string, images []string) []string {
 	args := []string{"exec"}
 	if sessionID != "" {
 		args = append(args, "resume")
@@ -153,6 +153,9 @@ func codexArgs(sessionID, model string, images []string) []string {
 	)
 	if model != "" {
 		args = append(args, "-m", model)
+	}
+	if effort != "" {
+		args = append(args, "-c", fmt.Sprintf("model_reasoning_effort=%q", effort))
 	}
 	for _, img := range images {
 		args = append(args, "-i", img)
@@ -337,6 +340,10 @@ func parseCodexModels(out []byte) ([]ModelInfo, error) {
 			Slug        string `json:"slug"`
 			Description string `json:"description"`
 			Visibility  string `json:"visibility"`
+			Effort      string `json:"default_reasoning_level"`
+			Efforts     []struct {
+				Effort string `json:"effort"`
+			} `json:"supported_reasoning_levels"`
 		} `json:"models"`
 	}
 	if err := json.Unmarshal(out, &doc); err != nil {
@@ -347,7 +354,11 @@ func parseCodexModels(out []byte) ([]ModelInfo, error) {
 		if m.Slug == "" || m.Visibility == "hide" {
 			continue
 		}
-		models = append(models, ModelInfo{ID: m.Slug, Desc: m.Description})
+		info := ModelInfo{ID: m.Slug, Desc: m.Description, DefaultEffort: m.Effort}
+		for _, e := range m.Efforts {
+			info.Efforts = append(info.Efforts, e.Effort)
+		}
+		models = append(models, info)
 	}
 	return models, nil
 }
@@ -380,6 +391,13 @@ func (m *modelCache) get(stamp string, fetch func() ([]ModelInfo, error)) ([]Mod
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.models, nil
+}
+
+// known is the list as last read, without asking for it.
+func (m *modelCache) known() []ModelInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.models
 }
 
 // refresh lists again. What is known stays when that fails or comes back

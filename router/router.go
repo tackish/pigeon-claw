@@ -30,6 +30,9 @@ type HandleResult struct {
 	// Model that answered — reported by the provider when it knows, else
 	// the provider's configured model.
 	Model string
+	// Effort is how hard it was told to think, "" if the agent has no such
+	// setting or its default isn't known.
+	Effort string
 	// Limits is the answering agent's subscription usage, if reported.
 	Limits []provider.RateLimit
 	// Files to post with the reply: what the agent put in the channel's
@@ -71,6 +74,23 @@ type Router struct {
 
 	debugMu   sync.Mutex
 	debugInfo map[string]*DebugInfo // per channel
+
+	runMu   sync.Mutex
+	running map[string]Run // by channel ID
+}
+
+// Run is what a request in progress runs on. The channel's settings can
+// change meanwhile; they apply from the next request.
+type Run struct {
+	Agent, Model, Effort string
+}
+
+// Running returns what channelID's request in progress runs on.
+func (r *Router) Running(channelID string) (Run, bool) {
+	r.runMu.Lock()
+	defer r.runMu.Unlock()
+	run, ok := r.running[channelID]
+	return run, ok
 }
 
 func New(
@@ -83,6 +103,7 @@ func New(
 		sessions:      sessions,
 		promptBuilder: promptBuilder,
 		debugInfo:     make(map[string]*DebugInfo),
+		running:       make(map[string]Run),
 	}
 }
 
@@ -333,6 +354,7 @@ func (r *Router) runAgent(
 		SystemPrompt: r.promptBuilder.Build(),
 		Images:       imageParts(attachments),
 		Model:        sess.ModelFor(name),
+		Effort:       sess.EffortFor(name),
 		OnStatus:     onStatus,
 	}
 
@@ -360,8 +382,24 @@ func (r *Router) runAgent(
 		req.Env = append(req.Env, "PIGEON_OUTBOX="+outbox)
 	}
 	started := time.Now()
+	run := Run{Agent: name, Model: req.Model, Effort: provider.EffortOf(p, req.Effort, req.Model)}
+	if run.Model == "" {
+		run.Model = p.Model()
+	}
+	r.runMu.Lock()
+	r.running[sess.ChannelID] = run
+	r.runMu.Unlock()
+	defer func() {
+		r.runMu.Lock()
+		delete(r.running, sess.ChannelID)
+		r.runMu.Unlock()
+	}()
+	if run.Effort == "" {
+		// Have the CLI's default looked up by the time the reply names it.
+		go provider.EffortsOf(p, req.Model)
+	}
 
-	slog.Info("agent call", "agent", name, "model", req.Model, "session_id", req.SessionID,
+	slog.Info("agent call", "agent", name, "model", req.Model, "effort", run.Effort, "session_id", req.SessionID,
 		"resume", resume, "images", len(req.Images))
 
 	// No time limit: an agent's run lasts as long as its work does —
@@ -426,6 +464,9 @@ func (r *Router) runAgent(
 	slog.Info("request complete", "provider", name, "model", model,
 		"total_tokens", resp.Usage.TotalTokens, "tools_used", toolsUsed)
 
+	if run.Effort == "" {
+		run.Effort = provider.EffortOf(p, req.Effort, req.Model)
+	}
 	return &HandleResult{
 		Text:        resp.Content,
 		TotalTokens: resp.Usage.TotalTokens,
@@ -433,6 +474,7 @@ func (r *Router) runAgent(
 		ToolsUsed:   toolsUsed,
 		ToolsRun:    resp.ToolsRun,
 		Model:       model,
+		Effort:      run.Effort,
 		Limits:      resp.Limits,
 		Files:       collectFiles(outbox, resp.Content, started),
 	}, nil

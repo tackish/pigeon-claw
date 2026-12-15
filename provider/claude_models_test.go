@@ -2,6 +2,7 @@ package provider
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -10,7 +11,7 @@ import (
 const claudeInitReply = `{"type":"system","subtype":"init"}
 {"type":"control_response","response":{"subtype":"success","request_id":"models","response":{"commands":[],"models":[
 {"value":"default","resolvedModel":"claude-opus-5-5","displayName":"Default (recommended)","description":"Opus 5.5"},
-{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","description":"For complex work"},
+{"value":"opus","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","description":"For complex work","supportsEffort":true,"supportedEffortLevels":["low","max"]},
 {"value":"claude-opus-5-5","resolvedModel":"claude-opus-5-5","displayName":"Opus 5.5","description":"again"},
 {"value":"claude-opus-5","displayName":"Opus 5"}]}}}`
 
@@ -19,10 +20,10 @@ func TestParseClaudeModels(t *testing.T) {
 	reply := strings.ReplaceAll(strings.ReplaceAll(claudeInitReply, "[\n", "["), ",\n", ",")
 	got := parseClaudeModels([]byte(reply))
 	want := []ModelInfo{
-		{ID: "claude-opus-5-5", Desc: "Opus 5.5 — For complex work"},
+		{ID: "claude-opus-5-5", Desc: "Opus 5.5 — For complex work", Efforts: []string{"low", "max"}},
 		{ID: "claude-opus-5", Desc: "Opus 5"},
 	}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("models = %+v, want %+v", got, want)
 	}
 	if got := parseClaudeModels([]byte("not json\n{}")); got != nil {

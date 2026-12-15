@@ -41,6 +41,9 @@ func TestTabledMessagesHaveKorean(t *testing.T) {
 	for _, c := range claudeCLIModels {
 		msgs = append(msgs, c.Desc)
 	}
+	for _, hint := range effortHints {
+		msgs = append(msgs, hint)
+	}
 	msgs = append(msgs, channelUsage)
 	for _, m := range msgs {
 		if i18n.T(m) == m {

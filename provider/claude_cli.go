@@ -23,6 +23,9 @@ type ClaudeCLI struct {
 	modelSetting
 	models modelCache
 
+	effortMu sync.Mutex
+	efforts  map[string]string // model → the level it runs at by itself
+
 	steerMu  sync.Mutex
 	steering map[string]*steerSession // sessionID → live run accepting stdin input
 }
@@ -168,6 +171,9 @@ func (c *ClaudeCLI) SendWithSession(ctx context.Context, req SessionRequest) (*R
 		"--verbose",
 	}
 	args = append(args, c.modelArgs(req.Model)...)
+	if req.Effort != "" {
+		args = append(args, "--effort", req.Effort)
+	}
 	if resume {
 		args = append(args, "--resume", sessionID)
 	} else {

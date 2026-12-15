@@ -145,7 +145,10 @@ func (h *Handler) requestHandoff(s *discordgo.Session, channelID, arg string) {
 			s.ChannelMessageSend(channelID, "-# "+err.Error())
 			return
 		}
-		s.ChannelMessageSend(channelID, "-# "+text+i18n.T(" — same agent, so only the model changed, in the same session"))
+		s.ChannelMessageSendComplex(channelID, &discordgo.MessageSend{
+			Content:    "-# " + text + i18n.T(" — same agent, so only the model changed, in the same session"),
+			Components: h.effortOnly(channelID, agent),
+		})
 		return
 	}
 	h.startHandoff(s, channelID, agent, modelSpec(model, setModel), nil)
@@ -373,6 +376,7 @@ func (h *Handler) runHandoff(s *discordgo.Session, m *discordgo.MessageCreate) {
 
 	sess := h.router.GetSessions().GetOrCreate(channelID)
 	sess.SetAgentModel(agent, model, setModel)
+	h.fitEffort(channelID, agent)
 	sess.MarkSwitched(agent)
 	if res.Note != "" {
 		sess.SetHandoff(agent, res.Note)
@@ -390,7 +394,7 @@ func (h *Handler) runHandoff(s *discordgo.Session, m *discordgo.MessageCreate) {
 	default:
 		text = "-# " + i18n.F("📝 %s — the handoff note goes with your next message.", route)
 	}
-	send := &discordgo.MessageSend{Content: text}
+	send := &discordgo.MessageSend{Content: text, Components: h.effortOnly(channelID, agent)}
 	if res.Note != "" {
 		send.Files = []*discordgo.File{{Name: "handoff.md", ContentType: "text/markdown", Reader: strings.NewReader(res.Note)}}
 	}

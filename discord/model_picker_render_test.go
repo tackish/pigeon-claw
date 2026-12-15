@@ -22,34 +22,213 @@ func (a stubAgent) SendWithSession(context.Context, provider.SessionRequest) (*p
 	return nil, nil
 }
 
-func TestModelPickerShowsEachAgentsMapping(t *testing.T) {
-	store := session.NewStore(t.TempDir())
-	r := router.New([]provider.Provider{stubAgent{"claude-cli"}, stubAgent{"codex-cli"}},
-		store, prompt.NewBuilder(""))
-	h := NewHandler(r, nil, nil)
+// thinkingAgent is an agent whose models have thinking levels.
+type thinkingAgent struct {
+	stubAgent
+	levels map[string][]string
+}
 
-	sess := store.GetOrCreate("c1")
+func (a thinkingAgent) Efforts(_ context.Context, model string) ([]string, bool) {
+	l, ok := a.levels[model]
+	return l, ok
+}
+func (a thinkingAgent) DefaultEffort(string) string { return "medium" }
+
+func pickerMenu(t *testing.T, m *discordgo.MessageSend, id string) (discordgo.SelectMenu, bool) {
+	t.Helper()
+	for _, row := range m.Components {
+		if menu, ok := row.(discordgo.ActionsRow).Components[0].(discordgo.SelectMenu); ok && menu.CustomID == id {
+			return menu, true
+		}
+	}
+	return discordgo.SelectMenu{}, false
+}
+
+func selected(menu discordgo.SelectMenu) (values []string) {
+	for _, o := range menu.Options {
+		if o.Default {
+			values = append(values, o.Value)
+		}
+	}
+	return values
+}
+
+func TestModelPickerShowsOnlyTheAgentInUse(t *testing.T) {
+	h := sessionMenuHandler(t, stubAgent{"claude-cli"}, stubAgent{"codex-cli"})
+	sess := h.router.GetSessions().GetOrCreate("ch")
 	sess.SetAgentModel("codex-cli", "gpt-test", true)
 	sess.SetAgentModel("claude-cli", "claude-sonnet-5-5", true) // last change: back on Claude
+	h.usage.record("codex-cli", []provider.RateLimit{{Window: "7d", UsedPercent: 12}}, true)
 
-	m := h.modelPicker("c1")
-	for _, want := range []string{
-		"**지금**: **Claude Code** · `claude-sonnet-5-5`",
-		"- ▶ Claude Code: `claude-sonnet-5-5`",
-		"- Codex: `gpt-test`",
-	} {
+	m := h.modelPicker("ch")
+	for _, want := range []string{"✅ 이 채널은 Claude Code가 답합니다", "🤖 `claude-sonnet-5-5`", "🟢 대기 중", "다른 에이전트: Codex 7d 12%"} {
 		if !strings.Contains(m.Content, want) {
 			t.Errorf("picker text lacks %q:\n%s", want, m.Content)
 		}
 	}
-	codexMenu := m.Components[1].(discordgo.ActionsRow).Components[0].(discordgo.SelectMenu)
-	if !strings.Contains(codexMenu.Placeholder, "gpt-test") {
-		t.Errorf("Codex menu placeholder %q does not show its mapped model", codexMenu.Placeholder)
+	// One button is lit: the agent in use.
+	buttons := m.Components[0].(discordgo.ActionsRow).Components
+	if len(buttons) != 2 {
+		t.Fatalf("%d agent buttons, want 2", len(buttons))
 	}
-	for _, o := range codexMenu.Options {
-		if o.Default {
-			t.Errorf("Codex menu preselects %q although Claude is in use", o.Value)
+	for _, c := range buttons {
+		b := c.(discordgo.Button)
+		if lit := b.Style == discordgo.SuccessButton; lit != (b.CustomID == "agent:claude-cli") {
+			t.Errorf("button %s: lit = %v", b.CustomID, lit)
 		}
+	}
+	menu, ok := pickerMenu(t, m, "model:claude-cli")
+	if got := selected(menu); !ok || len(got) != 1 || got[0] != "claude-sonnet-5-5" {
+		t.Errorf("model menu selects %v", got)
+	}
+	if _, ok := pickerMenu(t, m, "model:codex-cli"); ok {
+		t.Error("the other agent's model menu is still there")
+	}
+	if got := effortRows(t, m); got != "" {
+		t.Errorf("an agent without thinking levels offers %s", got)
+	}
+}
+
+// effortRows sketches the thinking-level toggle, a line per row: the lit
+// step in brackets, "*" marking it as the default rather than a pick.
+func effortRows(t *testing.T, m *discordgo.MessageSend) string {
+	t.Helper()
+	if len(m.Components) > 5 {
+		t.Fatalf("%d rows, Discord takes at most 5", len(m.Components))
+	}
+	var lines []string
+	for _, row := range m.Components {
+		var steps []string
+		for _, c := range row.(discordgo.ActionsRow).Components {
+			b, ok := c.(discordgo.Button)
+			if !ok || !strings.HasPrefix(b.CustomID, effortButtonPrefix) {
+				continue
+			}
+			step := b.CustomID[strings.LastIndex(b.CustomID, ":")+1:]
+			switch b.Style {
+			case discordgo.SuccessButton:
+				step = "[" + step + "]"
+			case discordgo.PrimaryButton:
+				step = "[" + step + "*]"
+			}
+			steps = append(steps, step)
+		}
+		if len(steps) > 0 {
+			lines = append(lines, strings.Join(steps, " "))
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestEffortToggle(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	h := sessionMenuHandler(t, thinkingAgent{stubAgent{"codex-cli"}, map[string][]string{
+		"big": {"low", "medium", "high", "xhigh", "max", "ultra"}, "small": {"low", "medium", "high"}, "plain": nil,
+	}})
+	sess := h.router.GetSessions().GetOrCreate("ch")
+	sw := func(model string) string {
+		t.Helper()
+		text, err := h.switchModel("ch", "codex-cli", model, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return text
+	}
+	press := func(level string) {
+		t.Helper()
+		if problem := h.toggleEffort("ch", "codex-cli", level); problem != "" {
+			t.Fatal(problem)
+		}
+	}
+	shows := func(rows, text string) {
+		t.Helper()
+		m := h.modelPicker("ch")
+		if got := effortRows(t, m); got != rows {
+			t.Errorf("toggle:\n%s\nwant:\n%s", got, rows)
+		}
+		if !strings.Contains(m.Content, text) {
+			t.Errorf("text lacks %q:\n%s", text, m.Content)
+		}
+	}
+
+	sw("big")
+	shows("low [medium*] high\nxhigh max ultra", "생각 강도 `CLI 기본값 (medium)` ▰▰▱▱▱▱")
+	press("ultra")
+	shows("low medium high\nxhigh max [ultra]", "생각 강도 `ultra` ▰▰▰▰▰▰")
+	press("ultra") // again: back to the default
+	shows("low [medium*] high\nxhigh max ultra", "CLI 기본값 (medium)")
+
+	// A model without that level falls back to its default, and says so.
+	press("ultra")
+	if text := sw("small"); !strings.Contains(text, "`ultra`") {
+		t.Errorf("the switch doesn't say the level was dropped: %q", text)
+	}
+	shows("low [medium*] high", "▰▰▱")
+	if problem := h.toggleEffort("ch", "codex-cli", "ultra"); problem == "" || sess.EffortFor("codex-cli") != "" {
+		t.Error("a level the model doesn't have was accepted")
+	}
+	// One it has stays, also when the model could not be looked up.
+	press("high")
+	sw("big")
+	shows("low medium [high]\nxhigh max ultra", "▰▰▰▱▱▱")
+	if sw("unlisted"); sess.EffortFor("codex-cli") != "high" {
+		t.Error("the level was dropped without knowing the model")
+	}
+	sw("plain")
+	shows("", "🤖 `plain`")
+}
+
+// blockingAgent runs until released.
+type blockingAgent struct {
+	thinkingAgent
+	started, release chan struct{}
+}
+
+func (a blockingAgent) SendWithSession(_ context.Context, req provider.SessionRequest) (*provider.Response, error) {
+	close(a.started)
+	<-a.release
+	return &provider.Response{Content: "ran on " + req.Effort, SessionID: "s1"}, nil
+}
+
+func TestEffortAppliesFromTheNextRequest(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	levels := map[string][]string{"big": {"low", "medium", "high"}}
+	a := blockingAgent{thinkingAgent{stubAgent{"codex-cli"}, levels}, make(chan struct{}), make(chan struct{})}
+	h := sessionMenuHandler(t, a, stubAgent{"claude-cli"})
+	h.switchModel("ch", "codex-cli", "big", true)
+	h.toggleEffort("ch", "codex-cli", "low")
+
+	done := make(chan *router.HandleResult)
+	go func() { done <- h.router.HandleWithAttachments(context.Background(), "ch", "hi", nil, nil) }()
+	<-a.started
+	if c := h.modelPicker("ch").Content; !strings.Contains(c, "⏳ 지금 이 설정으로") {
+		t.Errorf("running on the current setup:\n%s", c)
+	}
+	h.toggleEffort("ch", "codex-cli", "high")
+	if c := h.modelPicker("ch").Content; !strings.Contains(c, "⏳ 지금 도는 요청은 **Codex** · `big` · 🧠 생각 강도 `low`") {
+		t.Errorf("changed while running:\n%s", c)
+	}
+	close(a.release)
+	if res := <-done; res.Text != "ran on low" || res.Effort != "low" {
+		t.Errorf("%q, footer says %q", res.Text, res.Effort)
+	}
+	if c := h.modelPicker("ch").Content; !strings.Contains(c, "🟢") || !strings.Contains(c, "생각 강도 `high`") {
+		t.Errorf("after the run:\n%s", c)
+	}
+}
+
+func TestEffortIsOfferedWhereverTheAgentChanges(t *testing.T) {
+	h := sessionMenuHandler(t, stubAgent{"claude-cli"}, thinkingAgent{stubAgent{"codex-cli"}, map[string][]string{"big": {"low", "medium"}}})
+	h.switchModel("ch", "codex-cli", "big", true)
+	rows := h.effortOnly("ch", "codex-cli")
+	if len(rows) != 1 {
+		t.Fatalf("%d rows", len(rows))
+	}
+	if b := rows[0].(discordgo.ActionsRow).Components[0].(discordgo.Button); b.CustomID != "effortonly:codex-cli:low" {
+		t.Errorf("button %q", b.CustomID)
+	}
+	if rows := h.effortOnly("ch", "claude-cli"); len(rows) != 0 {
+		t.Errorf("an agent without levels: %v", rows)
 	}
 }
 

@@ -943,7 +943,7 @@ var slashCommands = []*discordgo.ApplicationCommand{
 	{Name: "cancel", Description: "Cancel the current request"},
 	{Name: "update", Description: "Update pigeon-claw to the latest release and restart"},
 	{Name: "status", Description: "Show providers, models, queue and last error"},
-	{Name: "model", Description: "Pick this channel's agent, model and session from a menu"},
+	{Name: "model", Description: "Pick this channel's agent, model, effort and session from a menu"},
 	{
 		Name:        "handoff",
 		Description: "Hand over to another model, with a note from the current agent",
@@ -1032,7 +1032,8 @@ func (h *Handler) OnInteraction(s *discordgo.Session, i *discordgo.InteractionCr
 		return
 	}
 	if i.Type == discordgo.InteractionMessageComponent {
-		if !h.handleModelSelect(s, i) && !h.handleSwitchButton(s, i) && !h.handleSessionSelect(s, i) &&
+		if !h.handleModelSelect(s, i) && !h.handleAgentButton(s, i) && !h.handleEffortButton(s, i) &&
+			!h.handleSwitchButton(s, i) && !h.handleSessionSelect(s, i) &&
 			!h.handleFolderPicker(s, i) &&
 			!h.handleTargetSelect(s, i) && !h.handleHandoffButton(s, i) && !h.handleHandoffSelect(s, i) &&
 			!h.handleUsageWarnOff(s, i) {

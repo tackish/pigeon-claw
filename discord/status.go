@@ -35,7 +35,7 @@ func (h *Handler) sendStatus(s *discordgo.Session, channelID string) {
 	agent := h.router.AgentFor(channelID)
 	for _, p := range h.router.GetProviders() {
 		if p.Name() == agent {
-			fmt.Fprintf(&sb, "- Agent: **%s** · `%s`\n", agentLabel(agent), h.modelName(channelID, p))
+			fmt.Fprintf(&sb, "- Agent: **%s** · %s\n", agentLabel(agent), h.setupName(channelID, p))
 		}
 	}
 	sb.WriteString("- " + i18n.F("Conversation log: %d entries", sess.LastSeq()) + "\n")
@@ -73,7 +73,7 @@ func (h *Handler) sendStatus(s *discordgo.Session, channelID string) {
 		if p.Name() == active {
 			marker += i18n.T(" · last reply")
 		}
-		fmt.Fprintf(&sb, "- %s (`%s`)%s\n", agentLabel(p.Name()), h.modelName(channelID, p), marker)
+		fmt.Fprintf(&sb, "- %s (%s)%s\n", agentLabel(p.Name()), h.setupName(channelID, p), marker)
 	}
 
 	if usage := h.usageLines(); usage != "" {

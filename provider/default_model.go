@@ -29,20 +29,20 @@ func (c *CodexCLI) DefaultModel() string {
 	if err != nil {
 		return ""
 	}
-	return tomlTopLevelModel(string(data))
+	return tomlTopLevel(string(data), "model")
 }
 
-var tomlModelLine = regexp.MustCompile(`^model\s*=\s*"([^"]+)"`)
+var tomlStringLine = regexp.MustCompile(`^(\w+)\s*=\s*"([^"]+)"`)
 
-// tomlTopLevelModel finds `model = "…"` before the first [table].
-func tomlTopLevelModel(data string) string {
+// tomlTopLevel finds `key = "…"` before the first [table].
+func tomlTopLevel(data, key string) string {
 	for _, line := range strings.Split(data, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "[") {
 			break
 		}
-		if m := tomlModelLine.FindStringSubmatch(line); m != nil {
-			return m[1]
+		if m := tomlStringLine.FindStringSubmatch(line); m != nil && m[1] == key {
+			return m[2]
 		}
 	}
 	return ""
