@@ -1,6 +1,10 @@
 package provider
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestClaudeStepSaysWhatTheToolDoes(t *testing.T) {
 	cases := []struct {
@@ -46,8 +50,54 @@ func TestCodexCommandStepUsesItsActions(t *testing.T) {
 			t.Errorf("%s: got %q, want %q", c.cmd, got, c.want)
 		}
 	}
-	if got := fileChangeStep([]string{"/a/one.go", "/a/two.go", "/a/three.go", "/a/four.go", "/a/one.go"}).Text(0); got != "✏️ one.go, two.go, three.go 외 1개 수정" {
+	var many []fileChange
+	for _, p := range []string{"/a/one.go", "/a/two.go", "/a/three.go", "/a/four.go", "/a/one.go"} {
+		many = append(many, fileChange{Path: p})
+	}
+	if got := fileChangeStep(many).Text(0); got != "✏️ one.go, two.go, three.go 외 1개 수정" {
 		t.Errorf("file change: %q", got)
+	}
+	update := fileChange{Path: "/a/main.go", Diff: "--- a/main.go\n+++ b/main.go\n@@ -1,3 +1,4 @@\n keep\n-old\n--- a removed SQL comment\n+new\n+more\n"}
+	update.Kind.Type = "update"
+	add := fileChange{Path: "/a/new.go", Diff: "one\ntwo\nthree\n"}
+	add.Kind.Type = "add"
+	if got := fileChangeStep([]fileChange{update, add}).Text(0); got != "✏️ main.go, new.go 수정 (+5 −2)" {
+		t.Errorf("counted change: %q", got)
+	}
+}
+
+func TestEditLineCounts(t *testing.T) {
+	edit, _ := claudeStep("Edit", map[string]any{
+		"file_path":  "/w/e.py",
+		"old_string": "a\nb\nc\n",
+		"new_string": "a\nB\nB2\nc\n",
+	})
+	if got := edit.Text(0); got != "✏️ e.py 수정 (+2 −1)" {
+		t.Errorf("edit: %q", got)
+	}
+	multi, _ := claudeStep("MultiEdit", map[string]any{"file_path": "/w/m.py", "edits": []any{
+		map[string]any{"old_string": "x", "new_string": "x\ny"},
+		map[string]any{"old_string": "p\nq", "new_string": ""},
+	}})
+	if got := multi.Text(0); got != "✏️ m.py 수정 (+1 −2)" {
+		t.Errorf("multi edit: %q", got)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "w.txt")
+	write, _ := claudeStep("Write", map[string]any{"file_path": path, "content": "1\n2\n3\n"})
+	if got := write.Text(0); got != "📝 w.txt 작성 (+3)" {
+		t.Errorf("new file: %q", got)
+	}
+	os.WriteFile(path, []byte("1\n2\n3\n"), 0o644)
+	over, _ := claudeStep("Write", map[string]any{"file_path": path, "content": "1\nTWO\n3\n4\n"})
+	if got := over.Text(0); got != "📝 w.txt 작성 (+2 −1)" {
+		t.Errorf("overwrite: %q", got)
+	}
+	agy := antigravityStep("replace_file_content", map[string]any{"TargetFile": "/w/g.go", "ReplacementChunks": []any{
+		map[string]any{"TargetContent": "a", "ReplacementContent": "a\nb"},
+	}})
+	if got := agy.Text(0); got != "✏️ g.go 수정 (+1)" {
+		t.Errorf("agy edit: %q", got)
 	}
 }
 

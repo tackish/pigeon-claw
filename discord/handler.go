@@ -351,19 +351,50 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	// message (dirty). Runs on the status goroutine below, in order.
 	dirty := false
 	var updates *statusQueue // set below, before any status arrives
-	flushImages := func() {
+	// keepSteps closes the progress message before the agent's words or
+	// pictures go out, so the chat reads in order — what the agent did,
+	// then what it said: the message becomes the record of the steps that
+	// led here, or goes when there were none. A fresh progress message
+	// opens below what was posted once there is progress to show
+	// (reopenWanted) — not for nothing under the final answer.
+	reopenWanted := false
+	keepSteps := func() {
+		statusMu.Lock()
+		id := statusMsgID
+		statusMsgID = ""
+		record := steps.record()
+		steps.cut()
+		statusMu.Unlock()
+		switch {
+		case id == "":
+		case len(record) > 0:
+			s.ChannelMessageEdit(m.ChannelID, id, "-# "+strings.Join(record, "\n-# "))
+		default:
+			s.ChannelMessageDelete(m.ChannelID, id)
+		}
+	}
+	wantReopen := func() {
+		statusMu.Lock()
+		reopenWanted = true
+		statusMu.Unlock()
+	}
+	flushImages := func(reopenAfter bool) {
 		paths := images.take()
 		if len(paths) == 0 {
 			return
 		}
+		keepSteps()
 		n := h.postFiles(s, m.ChannelID, paths, imageCaption(paths), true)
 		statusMu.Lock()
 		shownImages += n
 		statusMu.Unlock()
+		if reopenAfter {
+			wantReopen()
+		}
 	}
 	applyStatus := func(status string) {
 		if status == imageFlushStatus {
-			flushImages()
+			flushImages(true)
 			return
 		}
 		if path, ok := provider.DecodeImage(status); ok {
@@ -372,7 +403,7 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 			statusMu.Unlock()
 			switch full, schedule := images.add(path); {
 			case full:
-				flushImages()
+				flushImages(true)
 			case schedule:
 				time.AfterFunc(imageBatchWait, func() { updates.push(imageFlushStatus) })
 			}
@@ -393,8 +424,9 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 			}
 			statusMu.Unlock()
 			if sent {
-				// Pictures opened before the text was written come first.
-				flushImages()
+				// The steps and pictures that led to the text come first.
+				keepSteps()
+				flushImages(false)
 				h.sendLongMessage(s, m.ChannelID, text)
 				info.setPosted(text)
 				// The pictures the text names go with it, not at the
@@ -410,6 +442,7 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 				}
 				statusMu.Unlock()
 				h.sendFiles(s, m.ChannelID, files)
+				wantReopen()
 			}
 			return
 		}
@@ -423,6 +456,10 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 			return
 		}
 		if t, ok := provider.DecodeTasks(status); ok {
+			for _, st := range finishedBackground(tasks, t) {
+				steps.add(st)
+				dirty = true
+			}
 			tasks = t
 			lastActivity = time.Now()
 			return
@@ -446,6 +483,12 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 			// The step list already says what ran.
 			toolRunning = false
 			lastStatus = ""
+		case status == writingStatus:
+			// Reported as the words go out, which the chat already shows:
+			// not progress worth an edit, nor a new progress message.
+			lastStatus = status
+			lastActivity = time.Now()
+			return
 		default:
 			lastStatus = status
 		}
@@ -471,16 +514,18 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 				applyStatus(st)
 			}
 			statusMu.Lock()
-			text, edit := "", dirty && statusMsgID != ""
-			if edit {
+			if dirty && statusMsgID == "" && reopenWanted {
+				dirty, reopenWanted = false, false
+				if msg, err := s.ChannelMessageSend(m.ChannelID, renderStatus()); err == nil {
+					statusMsgID = msg.ID
+				}
+			}
+			if dirty && statusMsgID != "" {
 				dirty = false
-				text = renderStatus()
+				// Keep the checklist and sub-agents: this edit replaces the ticker's.
+				s.ChannelMessageEdit(m.ChannelID, statusMsgID, renderStatus())
 			}
 			statusMu.Unlock()
-			if edit {
-				// Keep the checklist and sub-agents: this edit replaces the ticker's.
-				s.ChannelMessageEdit(m.ChannelID, statusMsgID, text)
-			}
 		}
 	}()
 
@@ -492,15 +537,11 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 	case <-time.After(2 * time.Minute):
 		slog.Warn("discord still posting the agent's updates; finishing the request anyway", "channel", m.ChannelID)
 	}
-	flushImages() // pictures opened at the very end
-
-	// Stop elapsed time updater and clean up status messages
+	// Stop the elapsed time updater; the last steps and any pictures
+	// opened at the very end stay above the answer.
 	close(statusDone)
-	statusMu.Lock()
-	if statusMsgID != "" {
-		s.ChannelMessageDelete(m.ChannelID, statusMsgID)
-	}
-	statusMu.Unlock()
+	keepSteps()
+	flushImages(false)
 
 	// Remove processing emoji
 	s.MessageReactionRemove(m.ChannelID, m.ID, "👀", s.State.User.ID)

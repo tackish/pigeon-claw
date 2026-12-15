@@ -260,11 +260,11 @@ var (
 )
 
 func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus StatusCallback, ss *steerSession) (*Response, error) {
-	// Put claude-cli in its own process group so we can kill JUST it on
-	// timeout without reaping legitimate long-running child processes
-	// (ffmpeg, python scripts, etc.) that it spawned. They become
-	// orphans and get re-parented to init — still alive for the user
-	// to check on later via PID.
+	// Put claude-cli in its own process group so a cancel signals JUST
+	// it, not the processes it spawned. Claude itself still stops the
+	// background commands it started when it exits on SIGTERM, so a
+	// restart ends them too; only what the agent detached (nohup, setsid)
+	// keeps running.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 	stdout, err := cmd.StdoutPipe()
@@ -282,7 +282,7 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 	cliPID := cmd.Process.Pid
 
 	// When ctx is cancelled, send SIGTERM to ONLY the claude-cli process
-	// (not the whole process group). Children stay alive.
+	// (not the whole process group); it winds down what it started.
 	ctxDone := make(chan struct{})
 	defer close(ctxDone)
 	go func() {

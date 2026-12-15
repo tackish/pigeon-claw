@@ -305,11 +305,9 @@ type codexItem struct {
 	ReceiverThreadID []string                   `json:"receiverThreadIds"`
 	AgentsStates     map[string]json.RawMessage `json:"agentsStates"`
 	CommandActions   []codexAction              `json:"commandActions"`
-	Changes          []struct {
-		Path string `json:"path"`
-	} `json:"changes"`
-	Path      string `json:"path"`      // imageView: the picture looked at
-	SavedPath string `json:"savedPath"` // imageGeneration: the picture made
+	Changes          []fileChange               `json:"changes"`
+	Path             string                     `json:"path"`      // imageView: the picture looked at
+	SavedPath        string                     `json:"savedPath"` // imageGeneration: the picture made
 }
 
 // step says what a started item does, for the progress view.
@@ -318,11 +316,7 @@ func (it codexItem) step() (Step, bool) {
 	case "commandExecution":
 		return codexCommandStep(it.Command, it.CommandActions), true
 	case "fileChange":
-		var paths []string
-		for _, c := range it.Changes {
-			paths = append(paths, c.Path)
-		}
-		return fileChangeStep(paths), true
+		return fileChangeStep(it.Changes), true
 	case "mcpToolCall":
 		return Step{Icon: "🔌", Target: it.Tool}, true
 	case "webSearch":

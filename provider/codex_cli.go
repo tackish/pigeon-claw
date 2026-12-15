@@ -198,16 +198,14 @@ type codexEvent struct {
 	ThreadID string `json:"thread_id"`
 	Message  string `json:"message"`
 	Item     struct {
-		Type    string `json:"type"`
-		Text    string `json:"text"`
-		Command string `json:"command"`
-		Server  string `json:"server"`
-		Tool    string `json:"tool"`
-		Query   string `json:"query"`
-		Message string `json:"message"`
-		Changes []struct {
-			Path string `json:"path"`
-		} `json:"changes"`
+		Type    string       `json:"type"`
+		Text    string       `json:"text"`
+		Command string       `json:"command"`
+		Server  string       `json:"server"`
+		Tool    string       `json:"tool"`
+		Query   string       `json:"query"`
+		Message string       `json:"message"`
+		Changes []fileChange `json:"changes"`
 	} `json:"item"`
 	Usage struct {
 		InputTokens  int `json:"input_tokens"`
@@ -284,11 +282,7 @@ func (p *codexStream) handle(line []byte) {
 			p.status("TOOL_END:⚙ tool 완료, 다음 단계...")
 		case "file_change":
 			p.tools.add("edit")
-			var paths []string
-			for _, c := range ev.Item.Changes {
-				paths = append(paths, c.Path)
-			}
-			emitStep(p.onStatus, fileChangeStep(paths))
+			emitStep(p.onStatus, fileChangeStep(ev.Item.Changes))
 			p.status("TOOL_END:⚙ 파일 수정 완료")
 		case "mcp_tool_call":
 			p.tools.add(ev.Item.Server + "." + ev.Item.Tool)

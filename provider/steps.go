@@ -3,6 +3,7 @@ package provider
 import (
 	"encoding/json"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -17,6 +18,10 @@ type Step struct {
 	Target string `json:"t"`
 	Verb   string `json:"v,omitempty"`
 	Sub    bool   `json:"s,omitempty"` // done by a sub-agent
+	// Added and Removed count the lines a file edit adds and takes out,
+	// when the agent says what it changes.
+	Added   int `json:"a,omitempty"`
+	Removed int `json:"r,omitempty"`
 }
 
 // Text says the step: "📄 main.go 확인". more counts further targets
@@ -29,7 +34,101 @@ func (s Step) Text(more int) string {
 	if s.Verb != "" {
 		t += " " + s.Verb
 	}
+	if c := s.LineCounts(); c != "" {
+		t += " (" + c + ")"
+	}
 	return t
+}
+
+// LineCounts: "+22 −3", "+22", "" — the parts that are not zero.
+func (s Step) LineCounts() string {
+	var parts []string
+	if s.Added > 0 {
+		parts = append(parts, "+"+strconv.Itoa(s.Added))
+	}
+	if s.Removed > 0 {
+		parts = append(parts, "−"+strconv.Itoa(s.Removed))
+	}
+	return strings.Join(parts, " ")
+}
+
+// lineDelta counts the lines an edit from old to new adds and takes out,
+// as a diff would: the lines the two do not share in order. Past a size
+// where that costs too much, only the lines shared at both ends count.
+func lineDelta(old, new string) (added, removed int) {
+	a, b := splitLines(old), splitLines(new)
+	for len(a) > 0 && len(b) > 0 && a[0] == b[0] {
+		a, b = a[1:], b[1:]
+	}
+	for len(a) > 0 && len(b) > 0 && a[len(a)-1] == b[len(b)-1] {
+		a, b = a[:len(a)-1], b[:len(b)-1]
+	}
+	if len(a) == 0 || len(b) == 0 || len(a)*len(b) > 4_000_000 {
+		return len(b), len(a)
+	}
+	common := commonLines(a, b)
+	return len(b) - common, len(a) - common
+}
+
+// commonLines is the length of the longest run of lines a and b share in
+// order (not necessarily next to each other).
+func commonLines(a, b []string) int {
+	prev := make([]int, len(b)+1)
+	cur := make([]int, len(b)+1)
+	for i := range a {
+		for j := range b {
+			switch {
+			case a[i] == b[j]:
+				cur[j+1] = prev[j] + 1
+			case prev[j+1] >= cur[j]:
+				cur[j+1] = prev[j+1]
+			default:
+				cur[j+1] = cur[j]
+			}
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(b)]
+}
+
+func splitLines(s string) []string {
+	s = strings.TrimSuffix(s, "\n")
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, "\n")
+}
+
+// unifiedDiffCounts counts the added and removed lines of a unified diff.
+// The "---"/"+++" file headers come before the first hunk; past it, a
+// removed "-- comment" line is a line like any other.
+func unifiedDiffCounts(diff string) (added, removed int) {
+	inHunk := !strings.Contains(diff, "@@")
+	for _, l := range strings.Split(diff, "\n") {
+		switch {
+		case strings.HasPrefix(l, "@@"):
+			inHunk = true
+		case !inHunk:
+		case strings.HasPrefix(l, "+"):
+			added++
+		case strings.HasPrefix(l, "-"):
+			removed++
+		}
+	}
+	return added, removed
+}
+
+// writeDelta is a whole-file write's change: against the file as it is
+// now, when it can be read — the step is reported before the tool runs.
+func writeDelta(path, content string) (added, removed int) {
+	if path != "" {
+		if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() && fi.Size() < 4<<20 {
+			if old, err := os.ReadFile(path); err == nil {
+				return lineDelta(string(old), content)
+			}
+		}
+	}
+	return len(splitLines(content)), 0
 }
 
 // StepStatusPrefix marks a status update carrying a Step. A step starts a
@@ -79,12 +178,33 @@ func claudeStep(name string, input map[string]any) (Step, bool) {
 		return Step{Icon: "🔧", Target: shortCommand(str("command"))}, true
 	case "Read":
 		return Step{Icon: "📄", Target: base("file_path"), Verb: "확인"}, true
-	case "Edit", "MultiEdit":
-		return Step{Icon: "✏️", Target: base("file_path"), Verb: "수정"}, true
+	case "Edit":
+		st := Step{Icon: "✏️", Target: base("file_path"), Verb: "수정"}
+		if v, _ := input["replace_all"].(bool); !v {
+			old, _ := input["old_string"].(string)
+			new, _ := input["new_string"].(string)
+			st.Added, st.Removed = lineDelta(old, new)
+		}
+		return st, true
+	case "MultiEdit":
+		st := Step{Icon: "✏️", Target: base("file_path"), Verb: "수정"}
+		edits, _ := input["edits"].([]any)
+		for _, e := range edits {
+			m, _ := e.(map[string]any)
+			old, _ := m["old_string"].(string)
+			new, _ := m["new_string"].(string)
+			a, r := lineDelta(old, new)
+			st.Added += a
+			st.Removed += r
+		}
+		return st, true
 	case "NotebookEdit":
 		return Step{Icon: "✏️", Target: base("notebook_path"), Verb: "수정"}, true
 	case "Write":
-		return Step{Icon: "📝", Target: base("file_path"), Verb: "작성"}, true
+		st := Step{Icon: "📝", Target: base("file_path"), Verb: "작성"}
+		content, _ := input["content"].(string)
+		st.Added, st.Removed = writeDelta(str("file_path"), content)
+		return st, true
 	case "Grep":
 		return Step{Icon: "🔍", Target: "'" + str("pattern") + "'", Verb: "검색"}, true
 	case "Glob":
@@ -124,6 +244,17 @@ func antigravityStep(name string, params map[string]any) Step {
 		}
 		return ""
 	}
+	// raw is a parameter's text as given, spaces and all.
+	raw := func(keys ...string) (string, bool) {
+		for _, k := range keys {
+			for have, v := range params {
+				if text, ok := v.(string); ok && fold(have) == fold(k) {
+					return text, true
+				}
+			}
+		}
+		return "", false
+	}
 	file := ""
 	if p := str("Path", "AbsolutePath", "TargetFile", "FilePath", "DirectoryPath", "SearchPath"); p != "" {
 		file = filepath.Base(p)
@@ -140,9 +271,15 @@ func antigravityStep(name string, params map[string]any) Step {
 	case "read_file", "view_file":
 		return Step{Icon: "📄", Target: firstOf(file, "파일"), Verb: "확인"}
 	case "write_file", "write_to_file":
-		return Step{Icon: "📝", Target: firstOf(file, "파일"), Verb: "작성"}
+		st := Step{Icon: "📝", Target: firstOf(file, "파일"), Verb: "작성"}
+		if c, ok := raw("CodeContent", "Content", "FileContent"); ok {
+			st.Added, st.Removed = writeDelta(str("Path", "AbsolutePath", "TargetFile", "FilePath"), c)
+		}
+		return st
 	case "edit_file", "replace_file_content", "multi_replace_file_content", "sed_file", "notebook_edit":
-		return Step{Icon: "✏️", Target: firstOf(file, "파일"), Verb: "수정"}
+		st := Step{Icon: "✏️", Target: firstOf(file, "파일"), Verb: "수정"}
+		st.Added, st.Removed = antigravityEditDelta(params)
+		return st
 	case "grep_search":
 		return Step{Icon: "🔍", Target: firstOf(quoted(str("Query", "Pattern")), "파일 내용"), Verb: "검색"}
 	case "find_by_name":
@@ -168,6 +305,41 @@ func antigravityStep(name string, params map[string]any) Step {
 		return Step{Icon: "🔧", Target: name + ": " + truncateRunes(d, 60)}
 	}
 	return Step{Icon: "🔧", Target: firstOf(name, "도구 실행")}
+}
+
+// antigravityEditDelta counts an agy edit's lines, from the text it
+// replaces and the text it puts in — given once or as a list of chunks.
+func antigravityEditDelta(params map[string]any) (added, removed int) {
+	fold := func(k string) string { return strings.ToLower(strings.ReplaceAll(k, "_", "")) }
+	get := func(m map[string]any, key string) any {
+		for k, v := range m {
+			if fold(k) == fold(key) {
+				return v
+			}
+		}
+		return nil
+	}
+	chunks := []map[string]any{params}
+	for _, key := range []string{"ReplacementChunks", "Chunks", "Edits"} {
+		if list, ok := get(params, key).([]any); ok {
+			for _, c := range list {
+				if m, ok := c.(map[string]any); ok {
+					chunks = append(chunks, m)
+				}
+			}
+		}
+	}
+	for _, c := range chunks {
+		old, _ := get(c, "TargetContent").(string)
+		new, _ := get(c, "ReplacementContent").(string)
+		if old == "" && new == "" {
+			continue
+		}
+		a, r := lineDelta(old, new)
+		added += a
+		removed += r
+	}
+	return added, removed
 }
 
 // codexAction is Codex's reading of a shell command (commandActions).
@@ -208,13 +380,35 @@ func codexCommandStep(command string, actions []codexAction) Step {
 	return Step{Icon: "🔧", Target: shortCommand(command)}
 }
 
+// fileChange is one file of a Codex edit. Diff is a unified diff for an
+// update, and the file's whole text for an add or a delete.
+type fileChange struct {
+	Path string `json:"path"`
+	Diff string `json:"diff"`
+	Kind struct {
+		Type string `json:"type"`
+	} `json:"kind"`
+}
+
 // fileChangeStep describes edits to files.
-func fileChangeStep(paths []string) Step {
+func fileChangeStep(changes []fileChange) Step {
+	st := Step{Icon: "✏️", Verb: "수정"}
 	var names []string
-	for _, p := range paths {
-		names = append(names, filepath.Base(p))
+	for _, c := range changes {
+		names = append(names, filepath.Base(c.Path))
+		switch c.Kind.Type {
+		case "add":
+			st.Added += len(splitLines(c.Diff))
+		case "delete":
+			st.Removed += len(splitLines(c.Diff))
+		default:
+			a, r := unifiedDiffCounts(c.Diff)
+			st.Added += a
+			st.Removed += r
+		}
 	}
-	return Step{Icon: "✏️", Target: joinNames(names), Verb: "수정"}
+	st.Target = joinNames(names)
+	return st
 }
 
 // joinNames lists up to three names, without repeats: "a.go, b.go 외 2개".
