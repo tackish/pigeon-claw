@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -42,8 +43,13 @@ const (
 	folderNameModal = "foldermodal:name:"
 	folderInputID   = "folder:input"
 
-	// maxSubfolders leaves room for "⬆ 상위 폴더" in a 25-option menu.
-	maxSubfolders = maxMenuOptions - 1
+	// maxSubfolders fills one menu; more go on further pages.
+	maxSubfolders = maxMenuOptions
+	// crumbPrefix marks a path bar button: crumbPrefix + its index in
+	// pathCrumbs(dir).
+	crumbPrefix = "folder:crumb:"
+	// maxCrumbs is a row of buttons.
+	maxCrumbs = 5
 )
 
 // folderBrowse is one open folder picker, by the ID of its message.
@@ -178,45 +184,90 @@ func (h *Handler) recentFolders() []string {
 	return out
 }
 
-// folderPicker draws the picker for fb.
+// crumb is one folder on the path bar.
+type crumb struct {
+	label string
+	dir   string
+}
+
+// pathCrumbs is dir's path from the top, as Finder's path bar shows it:
+// "~", "work", "app" for ~/work/app; "/", "tmp" outside home.
+func pathCrumbs(dir string) []crumb {
+	dir = filepath.Clean(dir)
+	home, _ := os.UserHomeDir()
+	var out []crumb
+	for d := dir; ; d = filepath.Dir(d) {
+		switch {
+		case home != "" && d == home:
+			out = append(out, crumb{"~", d})
+		case d == filepath.Dir(d):
+			out = append(out, crumb{"/", d})
+		default:
+			out = append(out, crumb{filepath.Base(d), d})
+			continue
+		}
+		break
+	}
+	slices.Reverse(out)
+	return out
+}
+
+// folderPicker draws the picker for fb, as a Finder window: the folder
+// open now on top, the path bar to go up, its subfolders to go in, and
+// what to do with it.
 func folderPicker(fb folderBrowse) (string, []discordgo.MessageComponent) {
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "📂 **새 %s 세션 — 어느 폴더에서 할까요?**\n", agentLabel(fb.agent))
-	fmt.Fprintf(&sb, "지금 고른 폴더: `%s`", shortPath(fb.dir))
+	fmt.Fprintf(&sb, "새 **%s** 세션 — 폴더 고르기\n", agentLabel(fb.agent))
+	crumbs := pathCrumbs(fb.dir)
+	names := make([]string, len(crumbs))
+	for idx, c := range crumbs {
+		names[idx] = c.label
+	}
+	fmt.Fprintf(&sb, "📂 **%s**", strings.Join(names, " › "))
 	if notes := folderNotes(fb.dir); notes != "" {
 		sb.WriteString(" · " + notes)
 	}
-	sb.WriteString("\n-# 지금 폴더에서 시작하려면 바로 **여기서 새 세션 시작**. 다른 폴더는 아래에서 들어가거나, 최근 작업 폴더로 바로 가거나, 경로를 입력하세요.")
 
-	var nav []discordgo.SelectMenuOption
-	if parent := filepath.Dir(fb.dir); parent != fb.dir {
-		nav = append(nav, discordgo.SelectMenuOption{
-			Label: "⬆ 상위 폴더", Value: "..", Description: truncate(shortPath(parent), 100),
-		})
-	}
 	subs := subfolders(fb.dir)
 	pages := (len(subs) + maxSubfolders - 1) / maxSubfolders
 	page := min(max(fb.page, 0), max(pages-1, 0))
 	shown := subs[min(page*maxSubfolders, len(subs)):min((page+1)*maxSubfolders, len(subs))]
-	for _, name := range shown {
-		desc := folderNotes(filepath.Join(fb.dir, name))
-		nav = append(nav, discordgo.SelectMenuOption{
-			Label: truncate("📁 "+name, 100), Value: "d:" + name, Description: truncate(desc, 100),
-		})
-	}
+	sb.WriteString("\n-# 위 경로를 눌러 올라가고, 하위 폴더를 열어 들어갑니다. 원하는 폴더가 열리면 ✅.")
 	if pages > 1 {
 		fmt.Fprintf(&sb, "\n-# 하위 폴더 %d개 중 %d–%d (이름순) — ◀ ▶ 로 넘겨 보세요.",
 			len(subs), page*maxSubfolders+1, page*maxSubfolders+len(shown))
 	}
 
 	var rows []discordgo.MessageComponent
-	if len(nav) > 0 {
-		placeholder := "하위 폴더로 들어가기"
-		if len(subs) == 0 {
-			placeholder = "하위 폴더 없음 — 상위로 가기"
+	// The path bar: the last folders of the path, "…" for the ones above.
+	first := max(len(crumbs)-maxCrumbs, 0)
+	var bar []discordgo.MessageComponent
+	for idx := first; idx < len(crumbs); idx++ {
+		label := crumbs[idx].label
+		if idx == first && first > 0 {
+			label = "… " + label
 		}
+		if idx < len(crumbs)-1 {
+			label += " ›"
+		}
+		b := discordgo.Button{Label: truncate(label, 80), Style: discordgo.SecondaryButton, CustomID: fmt.Sprintf("%s%d", crumbPrefix, idx)}
+		if idx == len(crumbs)-1 {
+			b.Style, b.Disabled = discordgo.PrimaryButton, true // the folder open now
+		}
+		bar = append(bar, b)
+	}
+	rows = append(rows, discordgo.ActionsRow{Components: bar})
+
+	var nav []discordgo.SelectMenuOption
+	for _, name := range shown {
+		desc := folderNotes(filepath.Join(fb.dir, name))
+		nav = append(nav, discordgo.SelectMenuOption{
+			Label: truncate("📁 "+name, 100), Value: "d:" + name, Description: truncate(desc, 100),
+		})
+	}
+	if len(nav) > 0 {
 		rows = append(rows, discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-			discordgo.SelectMenu{CustomID: folderSelectID, Placeholder: placeholder, Options: nav},
+			discordgo.SelectMenu{CustomID: folderSelectID, Placeholder: fmt.Sprintf("📁 하위 폴더 열기 (%d개)", len(subs)), Options: nav},
 		}})
 	}
 	var recent []discordgo.SelectMenuOption
@@ -231,11 +282,11 @@ func folderPicker(fb folderBrowse) (string, []discordgo.MessageComponent) {
 	}
 	if len(recent) > 0 {
 		rows = append(rows, discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-			discordgo.SelectMenu{CustomID: recentSelectID, Placeholder: "최근 세션이 일한 폴더로 바로 가기", Options: recent},
+			discordgo.SelectMenu{CustomID: recentSelectID, Placeholder: "🕘 최근 작업 폴더로 바로 가기", Options: recent},
 		}})
 	}
 	rows = append(rows, discordgo.ActionsRow{Components: []discordgo.MessageComponent{
-		discordgo.Button{Label: "여기서 새 세션 시작", Style: discordgo.SuccessButton, CustomID: folderStartID, Emoji: &discordgo.ComponentEmoji{Name: "✅"}},
+		discordgo.Button{Label: truncate("\""+crumbs[len(crumbs)-1].label+"\"에서 시작", 80), Style: discordgo.SuccessButton, CustomID: folderStartID, Emoji: &discordgo.ComponentEmoji{Name: "✅"}},
 		discordgo.Button{Label: "경로 입력", Style: discordgo.SecondaryButton, CustomID: folderPathID, Emoji: &discordgo.ComponentEmoji{Name: "✏️"}},
 		discordgo.Button{Label: "돌아가기", Style: discordgo.SecondaryButton, CustomID: folderBackID},
 	}})
@@ -271,14 +322,19 @@ func (h *Handler) openFolderPicker(s *discordgo.Session, i *discordgo.Interactio
 	}
 }
 
-// showFolder redraws the picker at fb, answering the interaction with it.
+// showFolder redraws the picker at fb. The click is answered first:
+// reading a folder can outlast Discord's 3 seconds — macOS may hold the
+// bot while it checks its access to Desktop or Documents — and an answer
+// after that is refused, with the click shown as failed.
 func (h *Handler) showFolder(s *discordgo.Session, i *discordgo.InteractionCreate, fb folderBrowse) {
+	if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
+		Type: discordgo.InteractionResponseDeferredMessageUpdate,
+	}); err != nil {
+		slog.Warn("interaction ack failed", "error", err)
+	}
 	h.folders.put(i.Message.ID, fb)
 	content, rows := folderPicker(fb)
-	if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-		Type: discordgo.InteractionResponseUpdateMessage,
-		Data: &discordgo.InteractionResponseData{Content: content, Components: rows},
-	}); err != nil {
+	if _, err := s.InteractionResponseEdit(i.Interaction, &discordgo.WebhookEdit{Content: &content, Components: &rows}); err != nil {
 		slog.Warn("failed to redraw the folder picker", "error", err)
 	}
 }
@@ -294,6 +350,15 @@ func (h *Handler) handleFolderPicker(s *discordgo.Session, i *discordgo.Interact
 		h.respondToComponent(s, i, "지난 메뉴입니다. `!model`을 다시 여세요.")
 		return true
 	}
+	if idx, ok := strings.CutPrefix(data.CustomID, crumbPrefix); ok {
+		var n int
+		crumbs := pathCrumbs(fb.dir)
+		if _, err := fmt.Sscanf(idx, "%d", &n); err == nil && n >= 0 && n < len(crumbs) {
+			fb.dir, fb.page = crumbs[n].dir, 0
+		}
+		h.showFolder(s, i, fb)
+		return true
+	}
 	switch data.CustomID {
 	case folderSelectID, recentSelectID:
 		if len(data.Values) == 0 {
@@ -303,8 +368,6 @@ func (h *Handler) handleFolderPicker(s *discordgo.Session, i *discordgo.Interact
 		v := data.Values[0]
 		fb.page = 0
 		switch {
-		case v == "..":
-			fb.dir = filepath.Dir(fb.dir)
 		case strings.HasPrefix(v, "d:"):
 			fb.dir = filepath.Join(fb.dir, strings.TrimPrefix(v, "d:"))
 		case strings.HasPrefix(v, "r:"):
@@ -356,13 +419,13 @@ func (h *Handler) handleFolderPicker(s *discordgo.Session, i *discordgo.Interact
 		}
 	case folderBackID:
 		h.folders.drop(i.Message.ID)
-		picker := h.modelPicker(i.ChannelID)
+		// The picker reads the saved sessions: answer first.
 		if err := s.InteractionRespond(i.Interaction, &discordgo.InteractionResponse{
-			Type: discordgo.InteractionResponseUpdateMessage,
-			Data: &discordgo.InteractionResponseData{Content: picker.Content, Components: picker.Components},
+			Type: discordgo.InteractionResponseDeferredMessageUpdate,
 		}); err != nil {
-			slog.Warn("failed to go back to the model picker", "error", err)
+			slog.Warn("interaction ack failed", "error", err)
 		}
+		h.redrawPicker(s, i)
 	default:
 		h.respondToComponent(s, i, "알 수 없는 동작입니다.")
 	}

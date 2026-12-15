@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="pigeon_claw.png" width="200" alt="pigeon-claw" />
+  <img src="assets/pigeon.png" width="140" alt="pigeon-claw" />
 </p>
 
 <h1 align="center">pigeon-claw</h1>
@@ -18,7 +18,11 @@
 
 ---
 
-Write in a Discord channel; an agent CLI on your Mac does the work and answers there. Each channel has its own agent, model and session, and you switch between them from one menu.
+<p align="center">
+  <img src="assets/flow.gif" width="720" alt="A message from Discord reaches the pigeon on your Mac, which steers Claude Code, Codex or Antigravity; the answer comes back to Discord" />
+</p>
+
+Write in a Discord channel. The pigeon on your Mac hands it to the agent you picked — Claude Code, Codex or Antigravity — which does the work there, and the answer comes back to the channel. Each channel has its own agent, model and session; switch between them from one menu.
 
 ## Install
 
@@ -91,7 +95,17 @@ One menu for everything:
 
 1. **A model menu per agent.** Pick a model and the channel switches to that agent at once. Only the picked agent answers, even when it is out of quota; nothing moves to another agent by itself. The lists come live from each CLI.
 2. **The last menu is the current agent's sessions.**
-   - **새 세션으로 시작…**: a fresh conversation in a folder you pick. It opens on the folder the channel works in — press **여기서 새 세션 시작** right away to clear the context and carry on from your notes there (`state.md`). Or browse: pick a subfolder to go in, or ⬆ to go up (folders by name, ◀ ▶ when there are more than fit); jump to a folder sessions recently worked in; or type a path (`~/work/app`). Folders with a `state.md`, `CLAUDE.md` or `AGENTS.md` say so. Starting asks for a name (optional) — the name the session goes by in this menu, the Claude/Codex app and `claude --resume`. Antigravity names its own.
+   - **새 세션으로 시작…**: a fresh conversation in a folder you pick, like in Finder:
+
+     ```
+     📂 ~ › game-design › game                  ← the folder open now
+     [ ~ › ] [ game-design › ] [ game ]          ← breadcrumb: press one to go up to it
+     [ 📁 하위 폴더 열기 (12개) ▾ ]              ← go into a subfolder (by name, ◀ ▶ for more)
+     [ 🕘 최근 작업 폴더로 바로 가기 ▾ ]         ← where sessions recently worked
+     [ ✅ "game"에서 시작 ] [ ✏️ 경로 입력 ] [ 돌아가기 ]
+     ```
+
+     It opens on the folder the channel works in: press ✅ right away to clear the context and carry on from your notes there (`state.md`). Folders with a `state.md`, `CLAUDE.md` or `AGENTS.md`, or a git repo, say so. ✅ asks for a name (optional) — what the session goes by in this menu, the Claude/Codex app and `claude --resume`. Antigravity names its own.
    - **Saved sessions** on this Mac — the one in use, then the same folder's, then the latest. Picking one resumes that very session (the same session file) in its own folder. Sessions from the Claude app, VS Code or a terminal show up here too.
 
 Starting a new session resets only that agent; the channel's other agents keep theirs. Don't drive one session from two places at once.

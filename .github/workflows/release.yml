@@ -31,14 +31,21 @@ jobs:
       - name: Determine version
         id: version
         run: |
-          # Get latest tag or start at 0.1.0
+          # The next patch after the latest tag — or the VERSION file's
+          # version when it is higher (to move to a new minor or major).
           LATEST=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.0.0")
-          # Bump patch version
           MAJOR=$(echo $LATEST | cut -d. -f1 | tr -d v)
           MINOR=$(echo $LATEST | cut -d. -f2)
           PATCH=$(echo $LATEST | cut -d. -f3)
           PATCH=$((PATCH + 1))
           VERSION="${MAJOR}.${MINOR}.${PATCH}"
+          if [ -f VERSION ]; then
+            WANT=$(tr -d ' \n\r' < VERSION | tr -d v)
+            HIGHER=$(printf '%s\n%s\n' "${LATEST#v}" "$WANT" | sort -t. -k1,1n -k2,2n -k3,3n | tail -1)
+            if [ "$WANT" != "${LATEST#v}" ] && [ "$HIGHER" = "$WANT" ]; then
+              VERSION="$WANT"
+            fi
+          fi
           echo "version=${VERSION}" >> $GITHUB_OUTPUT
           echo "tag=v${VERSION}" >> $GITHUB_OUTPUT
           echo "Next version: v${VERSION}"
