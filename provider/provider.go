@@ -106,6 +106,10 @@ type SessionRequest struct {
 	// the agent lists for it (see EffortLister); empty means its default.
 	Effort   string
 	OnStatus StatusCallback
+	// OnLive, if set, is called by a Steerable agent once messages can be
+	// steered into the run, with the session ID to do it by. A new session's
+	// ID is known nowhere else until the run ends.
+	OnLive func(sessionID string)
 	// Dir is where the agent runs; empty means the home directory. A
 	// session taken over from a project runs in that project.
 	Dir string

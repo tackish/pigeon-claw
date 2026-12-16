@@ -28,6 +28,7 @@ type codexRun struct {
 	onStatus StatusCallback
 
 	mu       sync.Mutex
+	begun    bool   // the request itself is in; steered messages follow it
 	turn     string // active turn, "" while idle
 	closed   bool   // the run has ended; steering must not start turns
 	said     []string
@@ -173,9 +174,13 @@ func (c *CodexCLI) sendViaServer(ctx context.Context, req SessionRequest) (*Resp
 	slog.Info("codex turn", "thread", r.thread, "model", started.Model, "effort", effort)
 	r.mu.Lock()
 	err = r.startTurnLocked(ctx, textInput(req.Message, images), model, effort)
+	r.begun = err == nil
 	r.mu.Unlock()
 	if err != nil {
 		return nil, fmt.Errorf("codex app server: turn/start: %w", err)
+	}
+	if req.OnLive != nil {
+		req.OnLive(r.thread)
 	}
 
 	resp, err := r.loop(ctx)
@@ -259,7 +264,7 @@ func (r *codexRun) steer(text string) bool {
 	defer cancel()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed {
+	if r.closed || !r.begun {
 		return false
 	}
 	if r.turn != "" {

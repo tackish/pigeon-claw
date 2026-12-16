@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -322,6 +323,68 @@ func TestMessagesAfterASwitchDoNotReachTheOldRun(t *testing.T) {
 	switchTo(store.GetOrCreate("ch"), "codex-cli")
 	if r.Steer("ch", "for codex") || len(claude.steered) != 1 {
 		t.Fatalf("a message after the switch went into the old run: %v", claude.steered)
+	}
+}
+
+// workingAgent is in the middle of its run until released.
+type workingAgent struct {
+	*fakeAgent
+	live, release chan struct{}
+	steered       []string
+	stopped       string
+}
+
+func (a *workingAgent) SendWithSession(ctx context.Context, req provider.SessionRequest) (*provider.Response, error) {
+	resp, err := a.fakeAgent.SendWithSession(ctx, req)
+	req.OnLive(resp.SessionID)
+	a.live <- struct{}{}
+	<-a.release
+	return resp, err
+}
+
+func (a *workingAgent) Steer(id, message string) bool {
+	a.steered = append(a.steered, id+": "+message)
+	return true
+}
+
+func (a *workingAgent) StopWorkers(_ context.Context, id string) (int, error) {
+	a.stopped = id
+	return 1, nil
+}
+
+// A new session is on the channel's record only once its first run ends;
+// what the user adds meanwhile still has to reach that run.
+func TestFollowUpReachesANewSessionsFirstRun(t *testing.T) {
+	a := &workingAgent{fakeAgent: newFakeAgent("codex-cli"), live: make(chan struct{}), release: make(chan struct{})}
+	store := session.NewStore(t.TempDir())
+	r := New([]provider.Provider{a}, store, prompt.NewBuilder(""))
+	run := func(message string, during func()) {
+		done := make(chan struct{})
+		go func() { handle(r, "ch", message); close(done) }()
+		<-a.live
+		during()
+		a.release <- struct{}{}
+		<-done
+	}
+
+	run("start", func() {
+		if !r.Steer("ch", "also this") {
+			t.Fatal("the first run of a new session took no follow-up")
+		}
+		r.StopWorkers(context.Background(), "ch")
+		if a.stopped != "codex-cli-session-A" {
+			t.Errorf("stopped the workers of %q", a.stopped)
+		}
+	})
+	run("go on", func() { r.Steer("ch", "and this") })
+
+	// A new session picked in place of the old one: its run, not the old.
+	store.GetOrCreate("ch").StartOver("codex-cli")
+	run("fresh", func() { r.Steer("ch", "for the new one") })
+
+	want := []string{"codex-cli-session-A: also this", "codex-cli-session-A: and this", "codex-cli-session-B: for the new one"}
+	if !slices.Equal(a.steered, want) {
+		t.Errorf("steered %q, want %q", a.steered, want)
 	}
 }
 

@@ -16,6 +16,7 @@ func fakeRun(t *testing.T) (*codexRun, *[]string, *[]string) {
 		q:       newNoteQueue(),
 		workers: map[string]*codexWorker{},
 		prompts: map[string]string{},
+		begun:   true,
 		turn:    "t1",
 		call: func(_ context.Context, method string, params any) (json.RawMessage, error) {
 			b, _ := json.Marshal(params)
@@ -91,6 +92,12 @@ func TestCodexRunSteering(t *testing.T) {
 	if !r.steer("and now?") || !strings.HasPrefix((*calls)[1], "turn/start") {
 		t.Fatalf("idle steer should start a turn: %v", *calls)
 	}
+	// Ahead of the request itself it would start the turn in its place.
+	r.begun = false
+	if n := len(*calls); r.steer("too early") || len(*calls) != n {
+		t.Fatal("a message got in before the request")
+	}
+	r.begun = true
 	r.closed = true
 	if r.steer("late") {
 		t.Fatal("a closed run must refuse")

@@ -83,6 +83,9 @@ type Router struct {
 // change meanwhile; they apply from the next request.
 type Run struct {
 	Agent, Model, Effort string
+	// session is the one it runs in, set once messages can be steered into
+	// it. The channel's own record gets a new session only when the run ends.
+	session string
 }
 
 // Running returns what channelID's request in progress runs on.
@@ -91,6 +94,16 @@ func (r *Router) Running(channelID string) (Run, bool) {
 	defer r.runMu.Unlock()
 	run, ok := r.running[channelID]
 	return run, ok
+}
+
+// liveSession is agent's session in channelID: the one the request in
+// progress runs in, else the one on record. "" when there is none.
+func (r *Router) liveSession(channelID, agent string) string {
+	if run, ok := r.Running(channelID); ok && run.Agent == agent && run.session != "" {
+		return run.session
+	}
+	n, _ := r.sessions.GetOrCreate(channelID).NativeSession(agent)
+	return n.ID
 }
 
 func New(
@@ -180,13 +193,13 @@ func (r *Router) Steer(channelID, content string) bool {
 		if !ok || p.Name() != agent {
 			continue
 		}
-		n, ok := sess.NativeSession(p.Name())
-		if !ok {
+		id := r.liveSession(channelID, agent)
+		if id == "" {
 			continue
 		}
-		if st.Steer(n.ID, content) {
+		if st.Steer(id, content) {
 			sess.Record(provider.RoleUser, "", "", content)
-			slog.Info("steered message into running session", "channel", channelID, "agent", p.Name(), "session_id", n.ID)
+			slog.Info("steered message into running session", "channel", channelID, "agent", p.Name(), "session_id", id)
 			return true
 		}
 	}
@@ -196,18 +209,17 @@ func (r *Router) Steer(channelID, content string) bool {
 // StopWorkers stops the sub-agents of the channel's agent sessions that
 // keep running between turns (Codex's), returning how many it stopped.
 func (r *Router) StopWorkers(ctx context.Context, channelID string) int {
-	sess := r.sessions.GetOrCreate(channelID)
 	stopped := 0
 	for _, p := range r.providers {
 		ws, ok := p.(provider.WorkerStopper)
 		if !ok {
 			continue
 		}
-		n, ok := sess.NativeSession(p.Name())
-		if !ok || n.ID == "" {
+		id := r.liveSession(channelID, p.Name())
+		if id == "" {
 			continue
 		}
-		count, err := ws.StopWorkers(ctx, n.ID)
+		count, err := ws.StopWorkers(ctx, id)
 		if err != nil {
 			slog.Warn("stopping workers failed", "channel", channelID, "agent", p.Name(), "error", err)
 		}
@@ -394,6 +406,13 @@ func (r *Router) runAgent(
 		delete(r.running, sess.ChannelID)
 		r.runMu.Unlock()
 	}()
+	req.OnLive = func(id string) {
+		r.runMu.Lock()
+		defer r.runMu.Unlock()
+		run := r.running[sess.ChannelID]
+		run.session = id
+		r.running[sess.ChannelID] = run
+	}
 	if run.Effort == "" {
 		// Have the CLI's default looked up by the time the reply names it.
 		go provider.EffortsOf(p, req.Model)

@@ -202,6 +202,7 @@ func (c *ClaudeCLI) SendWithSession(ctx context.Context, req SessionRequest) (*R
 		return nil, fmt.Errorf("stdin pipe: %w", err)
 	}
 	ss := &steerSession{stdin: stdin}
+	ss.mu.Lock() // until the first message is written; steered ones follow it
 	c.registerSteer(sessionID, ss)
 	defer c.unregisterSteer(sessionID, ss)
 
@@ -209,10 +210,12 @@ func (c *ClaudeCLI) SendWithSession(ctx context.Context, req SessionRequest) (*R
 	// conversation handed over from another agent) could exceed the pipe
 	// buffer and block until the CLI starts reading.
 	go func() {
-		ss.mu.Lock()
 		defer ss.mu.Unlock()
 		ss.writeUserMessage(finalMessage)
 	}()
+	if req.OnLive != nil {
+		req.OnLive(sessionID)
+	}
 
 	resp, err := c.executeCmd(ctx, cmd, req.OnStatus, ss)
 	if errors.Is(err, ErrSessionNotFound) {
