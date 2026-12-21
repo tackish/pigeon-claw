@@ -178,6 +178,36 @@ func TestEffortToggle(t *testing.T) {
 	shows("", "🤖 `plain`")
 }
 
+// Codex's persistent mode is a level of the models that have it.
+func TestPersistentModeIsALevel(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	h := sessionMenuHandler(t, thinkingAgent{stubAgent{"codex-cli"}, map[string][]string{
+		"astra": {"low", "medium", "high", "xhigh", "max", "ultra", "persistent"},
+	}})
+	if _, err := h.switchModel("ch", "codex-cli", "astra", true); err != nil {
+		t.Fatal(err)
+	}
+	if problem := h.toggleEffort("ch", "codex-cli", "persistent"); problem != "" {
+		t.Fatal(problem)
+	}
+	m := h.modelPicker("ch")
+	if got, want := effortRows(t, m), "low medium high xhigh\nmax ultra [persistent]"; got != want {
+		t.Errorf("steps:\n%s\nwant:\n%s", got, want)
+	}
+	// It is not a step of depth: no gauge, its own mark.
+	if !strings.Contains(m.Content, "⏳ persistent 모드 · 더 깊게 생각하는 단계가 아님") || strings.Contains(m.Content, "▰") {
+		t.Errorf("persistent mode shown as depth:\n%s", m.Content)
+	}
+	if got := setupText("astra", "persistent"); got != "`astra` · ⏳ persistent 모드" {
+		t.Errorf("footer: %s", got)
+	}
+	// The steps of depth gauge without it.
+	h.toggleEffort("ch", "codex-cli", "ultra")
+	if c := h.modelPicker("ch").Content; !strings.Contains(c, "`ultra` ▰▰▰▰▰▰ ·") {
+		t.Errorf("ultra is the deepest step:\n%s", c)
+	}
+}
+
 // blockingAgent runs until released.
 type blockingAgent struct {
 	thinkingAgent

@@ -66,7 +66,7 @@ type codexServer struct {
 	pending   map[int64]chan rpcReply
 	watchers  map[string]*noteQueue // thread id → the run watching it
 	runs      map[string]*codexRun  // parent thread id → its live run
-	authStamp string                // login the server started with
+	stamp     string                // login and binary the server started with
 }
 
 func newCodexServer() *codexServer {
@@ -87,12 +87,21 @@ func (s *codexServer) sockPath() string  { return filepath.Join(s.dir, "codex.so
 func (s *codexServer) pidPath() string   { return filepath.Join(s.dir, "codex-server.pid") }
 func (s *codexServer) stampPath() string { return filepath.Join(s.dir, "codex-server.login") }
 
-// loginStamp identifies the Codex login on disk.
-func loginStamp() string { return fileStamp(filepath.Join(codexDir(), "auth.json")) }
+// serverStamp identifies what a server runs with: the Codex login on disk
+// and the codex binary. An update installs a new binary at a new path, and
+// a server started before it knows neither its models nor their settings.
+func serverStamp() string {
+	bin := FindCodexBin()
+	if real, err := filepath.EvalSymlinks(bin); err == nil {
+		bin = real
+	}
+	return fileStamp(filepath.Join(codexDir(), "auth.json")) + bin + "|" + fileStamp(bin)
+}
 
 // ensure connects, starting the server if none is running. A server that
-// started under an older login (before a plan upgrade, say) is replaced
-// once no thread on it is working — replacing it kills its workers.
+// started under an older login (before a plan upgrade, say) or an older
+// codex is replaced once no thread on it is working — replacing it kills
+// its workers.
 func (s *codexServer) ensure(ctx context.Context) error {
 	s.ensureMu.Lock()
 	defer s.ensureMu.Unlock()
@@ -100,18 +109,18 @@ func (s *codexServer) ensure(ctx context.Context) error {
 	defer s.mu.Unlock()
 
 	if s.conn != nil {
-		if s.authStamp == loginStamp() || len(s.runs) > 0 || s.anyActiveLocked(ctx) {
+		if s.stamp == serverStamp() || len(s.runs) > 0 || s.anyActiveLocked(ctx) {
 			return nil
 		}
-		slog.Info("codex login changed, restarting app server")
+		slog.Info("codex login or binary changed, restarting app server")
 		s.dropLocked()
 		s.stopServer()
 	}
 	if err := s.connectLocked(ctx); err != nil {
 		return err
 	}
-	if s.authStamp != loginStamp() && !s.anyActiveLocked(ctx) {
-		slog.Info("codex app server runs an older login, restarting it")
+	if s.stamp != serverStamp() && !s.anyActiveLocked(ctx) {
+		slog.Info("codex app server runs an older login or codex, restarting it")
 		s.dropLocked()
 		s.stopServer()
 		return s.connectLocked(ctx)
@@ -139,7 +148,7 @@ func (s *codexServer) connectLocked(ctx context.Context) error {
 	}
 	s.conn = conn
 	stamp, _ := os.ReadFile(s.stampPath())
-	s.authStamp = string(stamp)
+	s.stamp = string(stamp)
 	go s.read(conn)
 
 	if _, err := s.callLocked(ctx, "initialize", map[string]any{
@@ -225,7 +234,7 @@ func (s *codexServer) startServer() error {
 	cmd.Env = agentEnv()
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	stamp := loginStamp()
+	stamp := serverStamp()
 	if err := cmd.Start(); err != nil {
 		return err
 	}

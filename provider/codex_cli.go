@@ -317,12 +317,11 @@ func (c *CodexCLI) RefreshModels(ctx context.Context) error {
 	return c.models.refresh(codexModelStamp(), func() ([]ModelInfo, error) { return c.fetchModels(ctx) })
 }
 
-// codexModelStamp changes with a new login (a plan upgrade), which changes
-// the models there are. Codex's own models_cache.json is left out: listing
-// rewrites it, so every listing would look out of date at once.
-func codexModelStamp() string {
-	return fileStamp(filepath.Join(codexDir(), "auth.json"))
-}
+// codexModelStamp changes with a new login (a plan upgrade) or a codex
+// update, which change the models there are and their settings. Codex's own
+// models_cache.json is left out: listing rewrites it, so every listing would
+// look out of date at once.
+func codexModelStamp() string { return serverStamp() }
 
 func (c *CodexCLI) fetchModels(ctx context.Context) ([]ModelInfo, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)

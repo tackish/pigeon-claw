@@ -310,7 +310,11 @@ func (h *Handler) processRequest(s *discordgo.Session, m *discordgo.MessageCreat
 			}
 			if idle > 10*time.Minute && len(tasks) == 0 {
 				// No time limit stops a run; say how to.
-				text += i18n.T(" — stuck? `!cancel`")
+				if run, ok := h.router.Running(m.ChannelID); ok && run.Effort == persistentEffort {
+					text += i18n.T(" — persistent mode keeps going on its own; `!cancel` stops it")
+				} else {
+					text += i18n.T(" — stuck? `!cancel`")
+				}
 			}
 		}
 		text += formatTodos(todos) + formatTasks(tasks)

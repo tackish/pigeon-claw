@@ -27,6 +27,26 @@ var effortHints = map[string]string{
 	"xhigh":   "Thinks much deeper — slower, uses more",
 	"max":     "As deep as it goes — the hardest problems",
 	"ultra":   "Deepest, and splits work among sub-agents by itself",
+	// Codex's persistent mode: it keeps at one request, following up on
+	// its own, until nothing useful is left — for hours, even a day.
+	persistentEffort: "Not deeper: keeps at it on its own for hours, checking and fixing until nothing is left — uses a lot",
+}
+
+// persistentEffort is Codex's persistent mode. Codex lists it after its
+// deepest level, but it is about how long the agent keeps going, not how
+// hard it thinks: it is shown apart from the steps of depth.
+const persistentEffort = "persistent"
+
+// depthLevels leaves persistent mode out of levels.
+func depthLevels(levels []string) (depth []string, persistent bool) {
+	for _, l := range levels {
+		if l == persistentEffort {
+			persistent = true
+		} else {
+			depth = append(depth, l)
+		}
+	}
+	return depth, persistent
 }
 
 // effortName renders how hard p's model thinks in channelID: the level
@@ -56,7 +76,11 @@ func (h *Handler) setupName(channelID string, p provider.Provider) string {
 
 func setupText(model, effort string) string {
 	text := "`" + model + "`"
-	if effort != "" {
+	switch effort {
+	case "":
+	case persistentEffort:
+		text += " · ⏳ " + i18n.T("persistent mode")
+	default:
 		text += " · 🧠 " + i18n.F("effort `%s`", effort)
 	}
 	return text
@@ -64,40 +88,64 @@ func setupText(model, effort string) string {
 
 // effortButtons is a toggle with a step per level the channel's model has:
 // the picked one is green, the default blue while nothing is picked. Pressing
-// the green one again goes back to the default. nil when the model has no
-// levels.
+// the green one again goes back to the default. Persistent mode comes last,
+// marked ⏳ as not a step of depth. nil when the model has no levels.
 func (h *Handler) effortButtons(channelID string, p provider.Provider, prefix string) []discordgo.MessageComponent {
 	model := h.channelModel(channelID, p)
 	levels, known := provider.EffortsOf(p, model)
 	if !known || len(levels) == 0 {
 		return nil
 	}
-	if len(levels) > 2*maxRowButtons {
-		levels = levels[:2*maxRowButtons]
+	depth, persistent := depthLevels(levels)
+	room := 2 * maxRowButtons
+	if persistent {
+		room--
+	}
+	if len(depth) > room {
+		depth = depth[:room]
 	}
 	set := h.router.GetSessions().GetOrCreate(channelID).EffortFor(p.Name())
 	byDefault := provider.EffortOf(p, "", model)
-	perRow := len(levels)
+	button := func(l string) discordgo.Button {
+		b := discordgo.Button{Label: l, Style: discordgo.SecondaryButton, CustomID: prefix + p.Name() + ":" + l}
+		switch {
+		case l == set:
+			b.Style, b.Emoji = discordgo.SuccessButton, &discordgo.ComponentEmoji{Name: "🧠"}
+		case set == "" && l == byDefault:
+			b.Style, b.Emoji = discordgo.PrimaryButton, &discordgo.ComponentEmoji{Name: "🧠"}
+			b.Label = i18n.F("%s (default)", l)
+		}
+		if l == persistentEffort {
+			b.Emoji = &discordgo.ComponentEmoji{Name: "⏳"}
+		}
+		return b
+	}
+	perRow := len(depth)
+	if persistent {
+		perRow++
+	}
 	if perRow > maxRowButtons {
 		perRow = (perRow + 1) / 2 // two even rows
 	}
-	var rows []discordgo.MessageComponent
-	for chunk := range slices.Chunk(levels, perRow) {
+	var rows [][]discordgo.MessageComponent
+	for chunk := range slices.Chunk(depth, perRow) {
 		var buttons []discordgo.MessageComponent
 		for _, l := range chunk {
-			b := discordgo.Button{Label: l, Style: discordgo.SecondaryButton, CustomID: prefix + p.Name() + ":" + l}
-			switch {
-			case l == set:
-				b.Style, b.Emoji = discordgo.SuccessButton, &discordgo.ComponentEmoji{Name: "🧠"}
-			case set == "" && l == byDefault:
-				b.Style, b.Emoji = discordgo.PrimaryButton, &discordgo.ComponentEmoji{Name: "🧠"}
-				b.Label = i18n.F("%s (default)", l)
-			}
-			buttons = append(buttons, b)
+			buttons = append(buttons, button(l))
 		}
-		rows = append(rows, discordgo.ActionsRow{Components: buttons})
+		rows = append(rows, buttons)
 	}
-	return rows
+	if persistent {
+		if len(rows) == 0 || len(rows[len(rows)-1]) == maxRowButtons {
+			rows = append(rows, nil)
+		}
+		rows[len(rows)-1] = append(rows[len(rows)-1], button(persistentEffort))
+	}
+	out := make([]discordgo.MessageComponent, len(rows))
+	for i, r := range rows {
+		out[i] = discordgo.ActionsRow{Components: r}
+	}
+	return out
 }
 
 // effortOnly is agent's toggle for a message that says the channel moved to
@@ -112,8 +160,10 @@ func (h *Handler) effortOnly(channelID, agent string) []discordgo.MessageCompone
 // maxRowButtons is Discord's limit on buttons in one row.
 const maxRowButtons = 5
 
-// effortGauge draws where level stands among the model's: "▰▰▰▱▱".
+// effortGauge draws where level stands among the model's levels of depth:
+// "▰▰▰▱▱". "" for persistent mode, which is not one.
 func effortGauge(levels []string, level string) string {
+	levels, _ = depthLevels(levels)
 	i := slices.Index(levels, level)
 	if i < 0 {
 		return ""
@@ -131,6 +181,9 @@ func (h *Handler) effortLine(channelID string, p provider.Provider) string {
 	set := h.router.GetSessions().GetOrCreate(channelID).EffortFor(p.Name())
 	level := provider.EffortOf(p, set, model)
 	line := "🧠 " + i18n.F("effort `%s`", h.effortName(channelID, p))
+	if level == persistentEffort {
+		line = "⏳ " + i18n.T("persistent mode")
+	}
 	if g := effortGauge(levels, level); g != "" {
 		line += " " + g
 	}

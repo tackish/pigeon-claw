@@ -432,7 +432,11 @@ func (h *Handler) whoLine(channelID string, result *router.HandleResult) string 
 		label = h.agentModelName(channelID, result.Provider, "", true)
 	}
 	who := "🤖 " + agentLabel(result.Provider) + " · " + label
-	if result.Effort != "" {
+	switch result.Effort {
+	case "":
+	case persistentEffort:
+		who += " · ⏳ " + result.Effort
+	default:
 		who += " · 🧠 " + result.Effort
 	}
 	return who

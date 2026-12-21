@@ -101,7 +101,7 @@ One menu for everything. On top it says what answers this channel — agent, mod
 
 1. **A button per agent**; the green one is in use. Press another and the channel switches at once, to the model it last had there. Only that agent answers, even when it is out of quota; nothing moves to another agent by itself.
 2. **Its models**, listed live by the CLI.
-3. **Effort** — how hard the model thinks, as a row of steps from the levels that model has (`low` … `max`, `ultra` on some Codex models). Blue is the default, green your pick; press green again for the default. Pressing one while a request runs is fine: that request finishes as it started, the next one uses the new level. Models without the setting don't show the steps; Antigravity has it in the model's name (`…-high`).
+3. **Effort** — how hard the model thinks, as a row of steps from the levels that model has (`low` … `max`, `ultra` on some Codex models). Blue is the default, green your pick; press green again for the default. Pressing one while a request runs is fine: that request finishes as it started, the next one uses the new level. Models without the setting don't show the steps; Antigravity has it in the model's name (`…-high`). Codex's **persistent** mode (GPT-6.3 Astra, Codex 0.179 or later) comes last, marked ⏳ and left out of the gauge: it doesn't think deeper, it keeps at one request on its own, for hours or more, checking and fixing until nothing useful is left. It uses a lot; `!cancel` stops it. After a Codex update, pigeon-claw restarts its Codex server once nothing runs on it, so new models and levels show up.
 4. **Its sessions.**
    - **Start a new session…**: a fresh conversation in a folder you pick, like in Finder:
 
