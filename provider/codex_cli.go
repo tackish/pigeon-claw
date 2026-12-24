@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tackish/pigeon-claw/i18n"
@@ -26,6 +27,9 @@ type CodexCLI struct {
 
 	srvOnce sync.Once
 	srv     *codexServer
+	// noServer is set once the app server could not be started where
+	// rememberNoCodexServer says not to try again.
+	noServer atomic.Bool
 }
 
 // appServer is the long-lived Codex server runs go through (codex_server.go).
@@ -68,12 +72,15 @@ func CodexInstalled() bool { return binInstalled(FindCodexBin()) }
 // falling back to a one-off `codex exec` when the server is unavailable.
 // PIGEON_CODEX_EXEC=1 forces exec.
 func (c *CodexCLI) SendWithSession(ctx context.Context, req SessionRequest) (*Response, error) {
-	if os.Getenv("PIGEON_CODEX_EXEC") != "1" {
+	if os.Getenv("PIGEON_CODEX_EXEC") != "1" && !c.noServer.Load() {
 		resp, err := c.sendViaServer(ctx, req)
 		if !errors.Is(err, errNoCodexServer) {
 			return resp, err
 		}
 		slog.Warn("codex app server unavailable, running codex exec", "error", err)
+		if rememberNoCodexServer {
+			c.noServer.Store(true)
+		}
 	}
 	return c.sendViaExec(ctx, req)
 }

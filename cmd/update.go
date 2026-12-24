@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/tackish/pigeon-claw/update"
@@ -42,7 +41,7 @@ func checkUpdate() {
 	case "", "y", "yes":
 		runBrewUpdate()
 	default:
-		fmt.Println("  Skipped. Run manually: brew update && brew upgrade pigeon-claw")
+		fmt.Println("  Skipped. Run manually: " + update.ManualHint)
 		fmt.Println()
 	}
 }
@@ -100,5 +99,5 @@ func runBrewUpdate() {
 	}
 
 	// Replace current process with new binary
-	syscall.Exec(exe, []string{exe, "serve"}, os.Environ())
+	update.Exec(exe, []string{exe, "serve"}, os.Environ())
 }

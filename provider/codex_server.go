@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -59,14 +58,14 @@ type codexServer struct {
 	// not both start a server, or use one before it is initialized.
 	ensureMu sync.Mutex
 
-	mu        sync.Mutex
-	conn      *websocket.Conn
-	writeMu   sync.Mutex
-	nextID    int64
-	pending   map[int64]chan rpcReply
-	watchers  map[string]*noteQueue // thread id → the run watching it
-	runs      map[string]*codexRun  // parent thread id → its live run
-	stamp     string                // login and binary the server started with
+	mu       sync.Mutex
+	conn     *websocket.Conn
+	writeMu  sync.Mutex
+	nextID   int64
+	pending  map[int64]chan rpcReply
+	watchers map[string]*noteQueue // thread id → the run watching it
+	runs     map[string]*codexRun  // parent thread id → its live run
+	stamp    string                // login and binary the server started with
 }
 
 func newCodexServer() *codexServer {
@@ -229,11 +228,11 @@ func (s *codexServer) startServer() error {
 		return err
 	}
 	defer logf.Close()
-	cmd := exec.Command(FindCodexBin(), "app-server", "--listen", "unix://"+s.sockPath())
+	cmd := exec.Command(FindCodexBin(), "app-server", "--listen", codexListenURL(s.sockPath()))
 	cmd.Dir = agentWorkDir()
 	cmd.Env = agentEnv()
 	cmd.Stdout, cmd.Stderr = logf, logf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	detachProcess(cmd)
 	stamp := serverStamp()
 	if err := cmd.Start(); err != nil {
 		return err
@@ -251,7 +250,7 @@ func (s *codexServer) stopServer() {
 		return
 	}
 	if pid, err := strconv.Atoi(string(data)); err == nil && pid > 0 {
-		syscall.Kill(pid, syscall.SIGTERM)
+		terminate(pid)
 	}
 	os.Remove(s.pidPath())
 	os.Remove(s.sockPath())

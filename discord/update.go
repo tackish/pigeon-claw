@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/bwmarrin/discordgo"
@@ -99,7 +98,7 @@ func (h *Handler) restartProcess(channelID string) {
 	// Pass the channel so the new process can report it is back.
 	env := append(os.Environ(), "PIGEON_RESTART_CHANNEL="+channelID)
 
-	if err := syscall.Exec(exe, []string{exe, "serve"}, env); err != nil {
+	if err := update.Exec(exe, []string{exe, "serve"}, env); err != nil {
 		slog.Error("syscall.Exec failed, falling back to cmd.Start", "error", err)
 		cmd := exec.Command(exe, "serve")
 		cmd.Env = env

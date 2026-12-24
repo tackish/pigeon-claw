@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"strings"
-	"syscall"
 )
 
 // Helpers shared by the agent CLIs (claude, codex, agy): each runs as a
@@ -54,9 +53,11 @@ func agentEnv(extra ...string) []string {
 // findBin returns the first existing path among candidates, else name for
 // a PATH lookup.
 func findBin(name string, candidates ...string) string {
-	for _, p := range candidates {
-		if _, err := os.Stat(p); err == nil {
-			return p
+	for _, c := range candidates {
+		for _, p := range binNames(c) {
+			if _, err := os.Stat(p); err == nil {
+				return p
+			}
 		}
 	}
 	return name
@@ -141,7 +142,7 @@ func withInstructions(systemPrompt, message string) string {
 // signalled on cancel, so long-running jobs it started in the background
 // survive — the same contract the claude-cli provider keeps.
 func runJSONLines(ctx context.Context, cmd *exec.Cmd, stdin string, onLine func(line []byte)) (string, error) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	ownProcessGroup(cmd)
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)
 	}
@@ -161,7 +162,7 @@ func runJSONLines(ctx context.Context, cmd *exec.Cmd, stdin string, onLine func(
 	go func() {
 		select {
 		case <-ctx.Done():
-			_ = syscall.Kill(pid, syscall.SIGTERM)
+			_ = terminate(pid)
 		case <-done:
 		}
 	}()

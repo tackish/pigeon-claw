@@ -29,6 +29,7 @@ func runServe() {
 		os.Exit(1)
 	}
 	defer releaseLock()
+	update.Cleanup()
 
 	checkUpdate()
 	slog.Info("starting pigeon-claw",

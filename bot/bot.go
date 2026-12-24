@@ -95,6 +95,7 @@ func (b *Bot) Run() error {
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 
 	stop := make(chan struct{})
+	go watchStopRequest(quit, stop)
 	go b.watchChannels(stop)
 	go b.handler.WatchUsage(b.session, stop)
 

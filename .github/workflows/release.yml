@@ -28,6 +28,9 @@ jobs:
       - name: Test
         run: go test ./...
 
+      - name: Check the Windows build
+        run: GOOS=windows GOARCH=amd64 go vet ./...
+
       - name: Determine version
         id: version
         run: |
@@ -69,6 +72,14 @@ jobs:
           tar -czf dist/pigeon-claw-darwin-amd64.tar.gz -C dist pigeon-claw
           rm dist/pigeon-claw
 
+          # Windows: a zip with pigeon-claw.exe (install.ps1 and the bot's
+          # own update download these).
+          for ARCH in amd64 arm64; do
+            GOOS=windows GOARCH=$ARCH go build -ldflags "-X github.com/tackish/pigeon-claw/cmd.version=${VERSION}" -o dist/pigeon-claw.exe .
+            (cd dist && zip -q pigeon-claw-windows-$ARCH.zip pigeon-claw.exe)
+            rm dist/pigeon-claw.exe
+          done
+
       - name: Create tag and release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -81,7 +92,7 @@ jobs:
           # Create fresh
           git tag $TAG
           git push origin $TAG
-          gh release create $TAG dist/*.tar.gz --title "$TAG" --generate-notes
+          gh release create $TAG dist/*.tar.gz dist/*.zip --title "$TAG" --generate-notes
 
       - name: Update Homebrew Formula
         run: |

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/tackish/pigeon-claw/provider"
@@ -152,13 +153,15 @@ func runInit() {
 	fmt.Printf("✓ Config saved to %s\n", envPath)
 	fmt.Println()
 
-	// Ask about permissions
-	fmt.Print("Run macOS permission setup now? [Y/n]: ")
-	answer, _ := reader.ReadString('\n')
-	answer = strings.TrimSpace(strings.ToLower(answer))
-	if answer == "" || answer == "y" || answer == "yes" {
-		fmt.Println()
-		runPermission()
+	// Ask about permissions (macOS only)
+	if runtime.GOOS == "darwin" {
+		fmt.Print("Run macOS permission setup now? [Y/n]: ")
+		answer, _ := reader.ReadString('\n')
+		answer = strings.TrimSpace(strings.ToLower(answer))
+		if answer == "" || answer == "y" || answer == "yes" {
+			fmt.Println()
+			runPermission()
+		}
 	}
 
 	fmt.Println()
@@ -169,5 +172,9 @@ func runInit() {
 	fmt.Println("    pigeon-claw serve      # foreground")
 	fmt.Println()
 	fmt.Println("  Edit config later:")
-	fmt.Printf("    nano %s\n", envPath)
+	if runtime.GOOS == "windows" {
+		fmt.Printf("    notepad %s\n", envPath)
+	} else {
+		fmt.Printf("    nano %s\n", envPath)
+	}
 }

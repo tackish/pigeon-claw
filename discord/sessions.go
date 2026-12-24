@@ -232,7 +232,7 @@ func shortPath(p string) string {
 	switch {
 	case p == "" || p == home:
 		return "~"
-	case strings.HasPrefix(p, home+"/"):
+	case strings.HasPrefix(p, home+string(filepath.Separator)):
 		return "~" + strings.TrimPrefix(p, home)
 	}
 	return p

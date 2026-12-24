@@ -199,7 +199,7 @@ func pathCrumbs(dir string) []crumb {
 		case home != "" && d == home:
 			out = append(out, crumb{"~", d})
 		case d == filepath.Dir(d):
-			out = append(out, crumb{"/", d})
+			out = append(out, crumb{filepath.VolumeName(d) + string(filepath.Separator), d}) // "/", or C:\ on Windows
 		default:
 			out = append(out, crumb{filepath.Base(d), d})
 			continue
@@ -494,7 +494,7 @@ func resolveFolderInput(base, text string) (dir, problem string) {
 	switch {
 	case text == "~":
 		dir = home
-	case strings.HasPrefix(text, "~/"):
+	case strings.HasPrefix(text, "~/") || strings.HasPrefix(text, "~"+string(filepath.Separator)):
 		dir = filepath.Join(home, text[2:])
 	case filepath.IsAbs(text):
 		dir = filepath.Clean(text)

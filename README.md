@@ -47,6 +47,24 @@ Needs macOS and at least one agent CLI, signed in:
 | Codex | `codex` installed → `codex login` |
 | Antigravity | `agy` installed and signed in |
 
+### Windows (preview)
+
+In PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/tackish/pigeon-claw/main/install.ps1 | iex
+```
+
+It puts `pigeon-claw.exe` in `%LOCALAPPDATA%\pigeon-claw` and on your PATH. Then `pigeon-claw init` and `pigeon-claw start`, as below. Install the agent CLIs with their own Windows installers (`claude.exe`, `codex.exe`); Claude Code on Windows also needs Git for Windows.
+
+How it differs from the Mac:
+
+- `start` runs the bot hidden in the background and adds it to the user's Run key, so it starts at every sign-in (no restart after a crash). `stop` asks it to save what it was doing and shut down. Take it out of sign-in with `reg delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v pigeon-claw /f`.
+- `!update` downloads the newest release from GitHub and restarts on it; running `install.ps1` again does the same.
+- `!cancel` ends the agent and everything it started.
+- If Codex can't run its app server on Windows, pigeon-claw runs each request with `codex exec`: it works, but a message sent mid-request waits for the next one, and Codex sub-agents end with the request.
+- Agents are told to use PowerShell. There are no macOS permission checks.
+
 > **Claude subscription and third-party tools.** pigeon-claw runs the official `claude` CLI; it never touches its tokens. Driving a subscription through any wrapper may still conflict with [Anthropic's Consumer Terms](https://www.anthropic.com/policies/consumer-terms). Use at your own risk. Google's terms do not allow sharing one person's Antigravity quota: keep it to channels only you use.
 
 ## Setup

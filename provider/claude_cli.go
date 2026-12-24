@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/tackish/pigeon-claw/i18n"
@@ -252,7 +251,7 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 	// background commands it started when it exits on SIGTERM, so a
 	// restart ends them too; only what the agent detached (nohup, setsid)
 	// keeps running.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	ownProcessGroup(cmd)
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -275,7 +274,7 @@ func (c *ClaudeCLI) executeCmd(ctx context.Context, cmd *exec.Cmd, onStatus Stat
 	go func() {
 		select {
 		case <-ctx.Done():
-			_ = syscall.Kill(cliPID, syscall.SIGTERM)
+			_ = terminate(cliPID)
 		case <-ctxDone:
 		}
 	}()

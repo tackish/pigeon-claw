@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
@@ -97,25 +96,4 @@ func parseVersion(v string) [3]int {
 		parts[i], _ = strconv.Atoi(s[:end])
 	}
 	return parts
-}
-
-// Upgrade runs `brew update && brew upgrade pigeon-claw`. On failure the
-// error carries the command's combined output, which is the only useful
-// thing to show a user who can't see the terminal.
-func Upgrade(ctx context.Context) error {
-	for _, args := range [][]string{
-		{"update"},
-		{"upgrade", "pigeon-claw"},
-	} {
-		cmd := exec.CommandContext(ctx, "brew", args...)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			detail := strings.TrimSpace(string(out))
-			if len(detail) > 1500 { // keep it inside a Discord message
-				detail = detail[len(detail)-1500:]
-			}
-			return fmt.Errorf("brew %s failed: %w\n%s", strings.Join(args, " "), err, detail)
-		}
-	}
-	return nil
 }
