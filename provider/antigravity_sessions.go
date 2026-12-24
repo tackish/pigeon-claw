@@ -5,19 +5,22 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 )
 
 // agy keeps its conversation index in a SQLite file and each conversation's
 // transcript as JSON lines. The index is the only place that records the
-// folder; it is read with the sqlite3 command (part of macOS), read-only.
+// folder; it is read with the sqlite3 command (part of macOS; on Windows it
+// has to be installed), read-only.
 
 // conversationIDRe is the shape of a conversation ID. IDs go into a query
 // and a path, so nothing else is let through.
@@ -41,9 +44,13 @@ func antigravityRows(dir, where string) ([]antigravityRow, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	uri := (&url.URL{Scheme: "file", Path: db, RawQuery: "mode=ro"}).String()
+	sqlite := findBin("sqlite3", "/usr/bin/sqlite3")
+	if _, err := exec.LookPath(sqlite); err != nil {
+		return nil, errors.New("sqlite3 is not installed, so agy's conversations can't be listed (Windows: winget install SQLite.SQLite)")
+	}
+	uri := sqliteReadOnlyURI(db, onWindows)
 	var stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, findBin("sqlite3", "/usr/bin/sqlite3"), "-json", uri,
+	cmd := exec.CommandContext(ctx, sqlite, "-json", uri,
 		"SELECT conversation_id, title, preview, last_modified_time, workspace_uris FROM conversation_summaries WHERE "+
 			where+" ORDER BY last_modified_time DESC LIMIT 500")
 	cmd.Stderr = &stderr
@@ -71,7 +78,35 @@ func (r antigravityRow) cwd() string {
 	if err != nil || u.Scheme != "file" {
 		return ""
 	}
-	return u.Path
+	return localPath(u.Path, onWindows)
+}
+
+// onWindows picks the Windows forms of the conversions below.
+const onWindows = runtime.GOOS == "windows"
+
+// sqliteReadOnlyURI opens the database at path read-only. A Windows path
+// goes in as /C:/Users/...: file://C:\... makes the drive the URI's
+// authority, which SQLite refuses.
+func sqliteReadOnlyURI(path string, windows bool) string {
+	if windows {
+		path = strings.ReplaceAll(path, `\`, "/")
+		if !strings.HasPrefix(path, "/") {
+			path = "/" + path
+		}
+	}
+	return (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}).String()
+}
+
+// localPath is the file a file:// URL's path names: on Windows /C:/Users/x
+// is C:\Users\x.
+func localPath(urlPath string, windows bool) string {
+	if !windows {
+		return urlPath
+	}
+	if len(urlPath) >= 3 && urlPath[0] == '/' && urlPath[2] == ':' {
+		urlPath = urlPath[1:]
+	}
+	return strings.ReplaceAll(urlPath, "/", `\`)
 }
 
 // ListSessions lists Antigravity conversations on this machine, newest first.

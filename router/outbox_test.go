@@ -3,6 +3,8 @@ package router
 import (
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"testing"
 	"time"
 )
@@ -47,5 +49,21 @@ func TestFilesForMidRunText(t *testing.T) {
 	got := r.FilesFor("ch", "Zoomed out:\n- `"+shot+"`: in front of the inn", start)
 	if len(got) != 1 || got[0] != shot {
 		t.Fatalf("got %v", got)
+	}
+}
+
+func TestImagePathPatternFindsWindowsPaths(t *testing.T) {
+	reply := "saved shot (`C:\\Users\\me\\shot.png`) and see D:/pics/b.JPG; also ~/a.gif"
+	find := func(windows bool) (paths []string) {
+		for _, m := range regexp.MustCompile(imagePathPattern(windows)).FindAllStringSubmatch(reply, -1) {
+			paths = append(paths, m[1])
+		}
+		return paths
+	}
+	if got, want := find(true), []string{`C:\Users\me\shot.png`, "D:/pics/b.JPG", "~/a.gif"}; !slices.Equal(got, want) {
+		t.Errorf("windows: %q, want %q", got, want)
+	}
+	if got, want := find(false), []string{"~/a.gif"}; !slices.Equal(got, want) {
+		t.Errorf("unix: %q, want %q", got, want)
 	}
 }

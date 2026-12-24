@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -162,6 +163,17 @@ func (u *usageTracker) line(first string) string {
 // list shows: its short name and its fullest window, first first —
 // "Claude 64% Codex 22% Agy 45%". The footer has the windows and warnings.
 func (u *usageTracker) statusLine(first string) string {
+	return statusForm(u.statusParts(first), 0)
+}
+
+// statusPart is one agent on the status line.
+type statusPart struct {
+	agent string
+	used  float64
+}
+
+// statusParts are the agents with a known usage, first first.
+func (u *usageTracker) statusParts(first string) []statusPart {
 	u.mu.Lock()
 	agents := make([]string, 0, len(u.byAgent))
 	for a := range u.byAgent {
@@ -174,14 +186,82 @@ func (u *usageTracker) statusLine(first string) string {
 		}
 		return agents[i] < agents[j]
 	})
-	var parts []string
+	var parts []statusPart
 	for _, a := range agents {
 		if formatLimitsShort(u.limitsOf(a)) == "" {
 			continue
 		}
-		parts = append(parts, fmt.Sprintf("%s %.0f%%", agentCode(a), u.peak(a)))
+		parts = append(parts, statusPart{a, u.peak(a)})
 	}
-	return strings.Join(parts, " ")
+	return parts
+}
+
+// statusForm writes parts the roomiest way first: 0 "Claude 64% Codex
+// 22%", 1 "Claude64% Codex22%", 2 "Cl64% Cx22%".
+func statusForm(parts []statusPart, form int) string {
+	words := make([]string, len(parts))
+	for i, p := range parts {
+		name, sep := agentCode(p.agent), " "
+		if form >= 1 {
+			sep = ""
+		}
+		if form >= 2 {
+			name = tinyAgentCode(p.agent)
+		}
+		words[i] = fmt.Sprintf("%s%s%.0f%%", name, sep, p.used)
+	}
+	return strings.Join(words, " ")
+}
+
+// tinyAgentCode is an agent's name in two letters, for when the full
+// names don't fit the member list.
+func tinyAgentCode(agent string) string {
+	if c, ok := map[string]string{"claude-cli": "Cl", "codex-cli": "Cx", "antigravity-cli": "Ag"}[agent]; ok {
+		return c
+	}
+	r := []rune(agentCode(agent))
+	return string(r[:min(2, len(r))])
+}
+
+// statusWidth is how much of the member list the bot's status may take,
+// in cells: an emoji takes two. Discord cuts the status at a width, not a
+// number of characters; this stays under what was seen to be cut.
+const statusWidth = 28
+
+// cells is text's width in cells: two for an emoji, one for the rest.
+func cells(text string) int {
+	n := 0
+	for _, r := range text {
+		if r >= 0x2600 {
+			n += 2
+		} else {
+			n++
+		}
+	}
+	return n
+}
+
+// fitStatus is the status with mark in front, in the roomiest form that
+// fits statusWidth; when even the tightest doesn't, the last agents go
+// (the first is the one the bot uses by default).
+func fitStatus(mark string, parts []statusPart) string {
+	with := func(line string) string {
+		if mark == "" {
+			return line
+		}
+		return mark + " " + line
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	for n := len(parts); n > 0; n-- {
+		for form := 0; form <= 2; form++ {
+			if line := with(statusForm(parts[:n], form)); cells(line) <= statusWidth {
+				return line
+			}
+		}
+	}
+	return with(statusForm(parts[:1], 2))
 }
 
 func (u *usageTracker) limitsOf(agent string) []provider.RateLimit {
@@ -249,10 +329,17 @@ func (h *Handler) updatePresence(s *discordgo.Session) {
 	}
 }
 
-// presenceText is the bot's status: every agent's usage, short ("" if
-// none is known yet).
+// presenceText is the bot's status: which machine read it, then every
+// agent's usage, short ("" if none is known yet).
 func (h *Handler) presenceText() string {
-	return h.usage.statusLine(h.router.DefaultAgent())
+	return fitStatus(hostMark(runtime.GOOS), h.usage.statusParts(h.router.DefaultAgent()))
+}
+
+// hostMark is the machine's mark in front of the bot's status. One bot can
+// run on two machines, each answering its own channels with its own
+// logins, and the bot has one status: the mark says whose usage it shows.
+func hostMark(goos string) string {
+	return map[string]string{"darwin": "🍎", "windows": "🪟", "linux": "🐧"}[goos]
 }
 
 // StatusOnConnect is the status to set when the bot (re)connects — the
@@ -264,6 +351,9 @@ func (h *Handler) StatusOnConnect() string {
 	h.usage.mu.Unlock()
 	if text := h.presenceText(); text != "" {
 		return text
+	}
+	if mark := hostMark(runtime.GOOS); mark != "" {
+		return mark + " " + StatusText()
 	}
 	return StatusText()
 }

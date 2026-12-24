@@ -323,6 +323,7 @@ func plainFileLinks(text string) string {
 		if p, err := url.PathUnescape(path); err == nil {
 			path = p
 		}
+		path = localPath(path, onWindows)
 		name := strings.Trim(firstOf(strings.TrimSpace(m[1]), filepath.Base(path)), "`")
 		if isImagePath(path) {
 			return name + " (`" + path + "`)"

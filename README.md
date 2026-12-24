@@ -55,7 +55,7 @@ In PowerShell:
 irm https://raw.githubusercontent.com/tackish/pigeon-claw/main/install.ps1 | iex
 ```
 
-It puts `pigeon-claw.exe` in `%LOCALAPPDATA%\pigeon-claw` and on your PATH. Then `pigeon-claw init` and `pigeon-claw start`, as below. Install the agent CLIs with their own Windows installers (`claude.exe`, `codex.exe`); Claude Code on Windows also needs Git for Windows.
+It puts `pigeon-claw.exe` in `%LOCALAPPDATA%\pigeon-claw` and on your PATH. Then `pigeon-claw init` and `pigeon-claw start`, as below. Install the agent CLIs with their own Windows installers (`claude.exe`, `codex.exe`); Claude Code on Windows also needs Git for Windows. For Antigravity, `!model` lists agy's saved sessions with the `sqlite3` command, which Windows lacks: `winget install SQLite.SQLite` (without it, Antigravity works but its saved sessions don't show).
 
 How it differs from the Mac:
 
@@ -150,7 +150,7 @@ The reply says why (usage limit, bad model, error), with buttons to switch or ha
 
 ### Usage
 
-Every agent's subscription usage is read every 5 minutes and after replies. It is shown in the bot's Discord status, short enough for the member list (`Claude 64% Codex 22% Agy 45%`, the fullest window of each; Agy is Antigravity), in full in every footer, and in `!usage`. Crossing 80/90/95% warns once with handoff buttons; **Don't ask again** or `!usage warn off` turns that off.
+Every agent's subscription usage is read every 5 minutes and after replies. It is shown in the bot's Discord status, short enough for the member list (`🍎 Claude 64% Codex 22%`, the fullest window of each; with more agents it tightens to `Claude64% Codex22% Agy45%`, then `Cl64% Cx22% Ag45%`; Agy is Antigravity), in full in every footer, and in `!usage`. Each machine reads its own logins; 🍎 or 🪟 in front of the status says which machine it came from, since one bot run on a Mac and a Windows PC (each answering its own channels) shares a single status. Crossing 80/90/95% warns once with handoff buttons; **Don't ask again** or `!usage warn off` turns that off.
 
 ### Restarts and updates
 

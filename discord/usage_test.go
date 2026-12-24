@@ -25,3 +25,40 @@ func TestStatusLineIsShort(t *testing.T) {
 		t.Errorf("footer: %q", long)
 	}
 }
+
+// The bot's one status says which machine's usage it shows, and fits the
+// member list: tighter forms, then fewer agents, when the roomy one
+// doesn't.
+func TestStatusFitsTheMemberList(t *testing.T) {
+	parts := func(used ...float64) []statusPart {
+		var out []statusPart
+		for i, a := range []string{"claude-cli", "codex-cli", "antigravity-cli"}[:len(used)] {
+			out = append(out, statusPart{a, used[i]})
+		}
+		return out
+	}
+	for _, c := range []struct {
+		mark  string
+		parts []statusPart
+		want  string
+	}{
+		{"🍎", parts(54, 0), "🍎 Claude 54% Codex 0%"},
+		{"🍎", parts(54, 0, 0), "🍎 Claude54% Codex0% Agy0%"},
+		{"🪟", parts(54, 12, 45), "🪟 Claude54% Codex12% Agy45%"},
+		{"🪟", parts(100, 100, 100), "🪟 Cl100% Cx100% Ag100%"},
+		{"🍎", parts(7), "🍎 Claude 7%"},
+		{"", parts(54, 12, 45), "Claude 54% Codex 12% Agy 45%"},
+		{"🍎", nil, ""},
+	} {
+		got := fitStatus(c.mark, c.parts)
+		if got != c.want {
+			t.Errorf("%q, want %q", got, c.want)
+		}
+		if cells(got) > statusWidth {
+			t.Errorf("%q takes %d cells", got, cells(got))
+		}
+	}
+	if hostMark("darwin") != "🍎" || hostMark("windows") != "🪟" || hostMark("plan9") != "" {
+		t.Error("marks")
+	}
+}

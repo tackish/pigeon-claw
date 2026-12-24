@@ -207,10 +207,57 @@ INSERT INTO conversation_summaries VALUES
 	if err != nil || len(got) != 2 {
 		t.Fatalf("sessions = %+v, %v", got, err)
 	}
-	if got[0].ID != b || got[0].Title != "Named one" || got[0].Cwd != "/work/b" {
+	if got[0].ID != b || got[0].Title != "Named one" || got[0].Cwd != filepath.FromSlash("/work/b") {
 		t.Fatalf("newest = %+v", got[0])
 	}
-	if got[1].Title != "fix the build" || got[1].Cwd != "/work/my repo" || got[1].Updated.Year() != 2030 {
+	if got[1].Title != "fix the build" || got[1].Cwd != filepath.FromSlash("/work/my repo") || got[1].Updated.Year() != 2030 {
 		t.Fatalf("second = %+v", got[1])
+	}
+}
+
+// SQLite refuses file://C:%5C...: the drive becomes the URI's authority.
+func TestSqliteReadOnlyURI(t *testing.T) {
+	for _, c := range []struct {
+		path    string
+		windows bool
+		want    string
+	}{
+		{"/Users/me/.gemini/antigravity/conversation_summaries.db", false,
+			"file:///Users/me/.gemini/antigravity/conversation_summaries.db?mode=ro"},
+		{`C:\Users\me\.gemini\antigravity\conversation_summaries.db`, true,
+			"file:///C:/Users/me/.gemini/antigravity/conversation_summaries.db?mode=ro"},
+		{`C:\Users\Jane Doe\x.db`, true, "file:///C:/Users/Jane%20Doe/x.db?mode=ro"},
+	} {
+		if got := sqliteReadOnlyURI(c.path, c.windows); got != c.want {
+			t.Errorf("%s (windows %v) = %s, want %s", c.path, c.windows, got, c.want)
+		}
+	}
+}
+
+func TestLocalPath(t *testing.T) {
+	for _, c := range []struct {
+		urlPath string
+		windows bool
+		want    string
+	}{
+		{"/work/my repo", false, "/work/my repo"},
+		{"/C:/Users/me/repo", true, `C:\Users\me\repo`},
+		{"/c:/shots/a.png", true, `c:\shots\a.png`},
+		{"/work/b", true, `\work\b`},
+	} {
+		if got := localPath(c.urlPath, c.windows); got != c.want {
+			t.Errorf("%s (windows %v) = %s, want %s", c.urlPath, c.windows, got, c.want)
+		}
+	}
+}
+
+func TestAntigravityRowCwdReadsWindowsURIs(t *testing.T) {
+	r := antigravityRow{Workspaces: `["file:///C:/Users/me/my%20repo"]`}
+	want := "/C:/Users/me/my repo"
+	if onWindows {
+		want = `C:\Users\me\my repo`
+	}
+	if got := r.cwd(); got != want {
+		t.Errorf("cwd = %q, want %q", got, want)
 	}
 }

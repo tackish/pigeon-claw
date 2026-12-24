@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -23,8 +24,17 @@ func (r *Router) FilesFor(channelID, text string, since time.Time) []string {
 	return collectFiles(r.OutboxDir(channelID), text, since)
 }
 
-// imagePathRe finds image paths in a reply ("/tmp/shot.png", "~/a.jpg").
-var imagePathRe = regexp.MustCompile("(?i)(?:^|[\\s(\\[`'\"])((?:~|/)[^\\s`'\"()\\[\\]<>]*\\.(?:png|jpe?g|gif|webp))")
+// imagePathRe finds image paths in a reply ("/tmp/shot.png", "~/a.jpg",
+// and on Windows "C:\shots\a.png").
+var imagePathRe = regexp.MustCompile(imagePathPattern(runtime.GOOS == "windows"))
+
+func imagePathPattern(windows bool) string {
+	start := "~|/"
+	if windows {
+		start += "|[a-z]:[\\\\/]"
+	}
+	return "(?i)(?:^|[\\s(\\[`'\"])((?:" + start + ")[^\\s`'\"()\\[\\]<>]*\\.(?:png|jpe?g|gif|webp))"
+}
 
 // collectFiles lists the files to post with a reply: everything in the
 // outbox, plus images the reply names that this run created or changed.
