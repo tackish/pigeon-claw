@@ -3,8 +3,8 @@ package discord
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
-	"net/http"
 	"runtime"
 	"sort"
 	"strings"
@@ -78,20 +78,63 @@ func (h *Handler) updateTopics(s *discordgo.Session) {
 	topic := topicLine(hostMark(runtime.GOOS), h.usage.line(h.router.DefaultAgent()), load, time.Now())
 	for _, ch := range channels {
 		_, err := s.ChannelEdit(ch, &discordgo.ChannelEdit{Topic: topic})
-		if err == nil {
-			h.topicFailed.Delete(ch)
-			continue
-		}
-		// Said once per channel: it fails the same way every time until
-		// someone changes the bot's permissions.
-		if _, said := h.topicFailed.LoadOrStore(ch, true); said {
-			continue
-		}
-		var rest *discordgo.RESTError
-		if errors.As(err, &rest) && rest.Response != nil && rest.Response.StatusCode == http.StatusForbidden {
-			slog.Warn("cannot set the channel topic: give the bot the Manage Channels permission", "channel", ch)
-		} else {
-			slog.Warn("cannot set the channel topic", "channel", ch, "error", err)
-		}
+		h.recordTopic(ch, err)
 	}
+}
+
+// topicResult is how the last try at a channel's topic went.
+type topicResult struct {
+	at  time.Time
+	err string // "" when it was set
+}
+
+// recordTopic keeps the result for !status and logs when it changes: a
+// failure the first time it is seen (it repeats every try until someone
+// changes the bot's permissions), and the first success after one.
+func (h *Handler) recordTopic(ch string, err error) {
+	now := topicResult{at: time.Now(), err: topicError(err)}
+	prev, seen := h.topics.Swap(ch, now)
+	before := ""
+	if seen {
+		before = prev.(topicResult).err
+	}
+	switch {
+	case now.err != "" && now.err != before:
+		if strings.Contains(now.err, "403") {
+			slog.Warn("cannot set the channel topic: give the bot the Manage Channels permission", "channel", ch, "error", now.err)
+		} else {
+			slog.Warn("cannot set the channel topic", "channel", ch, "error", now.err)
+		}
+	case now.err == "" && (before != "" || !seen):
+		slog.Info("channel topic set", "channel", ch)
+	}
+}
+
+// topicError is err as Discord put it: "403 Missing Permissions (50013)".
+func topicError(err error) string {
+	if err == nil {
+		return ""
+	}
+	var rest *discordgo.RESTError
+	if errors.As(err, &rest) && rest.Response != nil {
+		if rest.Message != nil && rest.Message.Message != "" {
+			return fmt.Sprintf("%d %s (%d)", rest.Response.StatusCode, rest.Message.Message, rest.Message.Code)
+		}
+		return rest.Response.Status
+	}
+	return err.Error()
+}
+
+// topicStatus is the !status line on channelID's topic ("" when this
+// machine does not keep it).
+func (h *Handler) topicStatus(channelID string) string {
+	v, ok := h.topics.Load(channelID)
+	if !ok {
+		return ""
+	}
+	r := v.(topicResult)
+	if r.err != "" {
+		return i18n.F("Channel topic: could not set it (%s) — %s", relativeTime(r.at), r.err)
+	}
+	return i18n.F("Channel topic: updated %s", relativeTime(r.at))
 }

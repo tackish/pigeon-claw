@@ -45,6 +45,9 @@ func (h *Handler) sendStatus(s *discordgo.Session, channelID string) {
 	if l := load.String(); l != "" {
 		sb.WriteString("- " + l + "\n")
 	}
+	if t := h.topicStatus(channelID); t != "" {
+		sb.WriteString("- " + t + "\n")
+	}
 	fmt.Fprintf(&sb, "- Channel: `%s`\n", channelID)
 	agent := h.router.AgentFor(channelID)
 	for _, p := range h.router.GetProviders() {

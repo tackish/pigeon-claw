@@ -1,10 +1,12 @@
 package discord
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/bwmarrin/discordgo"
 	"github.com/tackish/pigeon-claw/provider"
 )
 
@@ -80,5 +82,26 @@ func TestSysLoadReadings(t *testing.T) {
 	}
 	if cpuFromTimes(0, 0, 0) != -1 {
 		t.Error("windows without time passing")
+	}
+}
+
+// !status says how the channel's topic went, in Discord's words when it
+// failed, so a missing permission shows without reading the log.
+func TestTopicStatus(t *testing.T) {
+	h := NewHandler(nil, []string{"a"}, nil)
+	if h.topicStatus("a") != "" {
+		t.Error("nothing tried yet")
+	}
+	denied := &discordgo.RESTError{
+		Response: &http.Response{StatusCode: 403, Status: "403 Forbidden"},
+		Message:  &discordgo.APIErrorMessage{Code: 50013, Message: "Missing Permissions"},
+	}
+	h.recordTopic("a", denied)
+	if got := h.topicStatus("a"); got != "채널 주제: 못 바꿈 (방금) — 403 Missing Permissions (50013)" {
+		t.Errorf("failed: %q", got)
+	}
+	h.recordTopic("a", nil)
+	if got := h.topicStatus("a"); got != "채널 주제: 방금 갱신" {
+		t.Errorf("set: %q", got)
 	}
 }
