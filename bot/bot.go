@@ -49,11 +49,13 @@ func New(cfg *config.Config) (*Bot, error) {
 	dg.AddHandler(handler.OnMessageCreate)
 	dg.AddHandler(handler.OnReactionAdd)
 	dg.AddHandler(handler.OnInteraction)
-	// A reconnect clears the bot's status, so it is set on every Ready:
-	// the usage once known, the version before that.
+	// The bot's status is left empty, and cleared on every Ready in case
+	// an older version set it: one bot can run on several machines with
+	// one status between them, so each puts its usage in its own channels'
+	// topics instead.
 	dg.AddHandler(func(s *discordgo.Session, _ *discordgo.Ready) {
-		if err := s.UpdateCustomStatus(handler.StatusOnConnect()); err != nil {
-			slog.Warn("could not set the bot status", "error", err)
+		if err := s.UpdateCustomStatus(""); err != nil {
+			slog.Warn("could not clear the bot status", "error", err)
 		}
 	})
 

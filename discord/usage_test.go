@@ -1,64 +1,84 @@
 package discord
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/tackish/pigeon-claw/provider"
 )
 
-// The member list shows the bot's status up to about 33 characters: the
-// short line fits three agents, by name, in that.
-func TestStatusLineIsShort(t *testing.T) {
+// The footer and the channel topic name every agent with its windows,
+// the channel's default agent first.
+func TestUsageLine(t *testing.T) {
 	var u usageTracker
 	u.record("claude-cli", []provider.RateLimit{{Window: "5h", UsedPercent: 12}, {Window: "7d", UsedPercent: 83}, {Window: "7d", Scope: "Fable", UsedPercent: 99}}, true)
 	u.record("codex-cli", []provider.RateLimit{{Window: "7d", UsedPercent: 96}}, true)
 	u.record("antigravity-cli", []provider.RateLimit{{Window: "7d", UsedPercent: 18}}, true)
-	got := u.statusLine("codex-cli")
-	if got != "Codex 96% Agy 18% Claude 83%" {
-		t.Fatalf("got %q", got)
-	}
-	if n := len([]rune("Claude 100% Codex 100% Agy 100%")); n > 33 {
-		t.Errorf("%d characters", n)
-	}
-	// The footer keeps the long form.
 	if long := u.line("codex-cli"); long != "Codex 7d 96% ⚠️ · Antigravity 7d 18% · Claude 5h 12% 7d 83% ⚠️" {
 		t.Errorf("footer: %q", long)
 	}
 }
 
-// The bot's one status says which machine's usage it shows, and fits the
-// member list: tighter forms, then fewer agents, when the roomy one
-// doesn't.
-func TestStatusFitsTheMemberList(t *testing.T) {
-	parts := func(used ...float64) []statusPart {
-		var out []statusPart
-		for i, a := range []string{"claude-cli", "codex-cli", "antigravity-cli"}[:len(used)] {
-			out = append(out, statusPart{a, used[i]})
-		}
-		return out
-	}
+// Each machine writes its own channels' topics, marked with which machine
+// it is: one bot can run on a Mac and a Windows PC at once.
+func TestTopicLine(t *testing.T) {
+	at := time.Date(2026, 12, 25, 15, 4, 0, 0, time.Local)
 	for _, c := range []struct {
-		mark  string
-		parts []statusPart
-		want  string
+		mark, usage string
+		load        sysLoad
+		want        string
 	}{
-		{"🍎", parts(54, 0), "🍎 Claude 54% Codex 0%"},
-		{"🍎", parts(54, 0, 0), "🍎 Claude54% Codex0% Agy0%"},
-		{"🪟", parts(54, 12, 45), "🪟 Claude54% Codex12% Agy45%"},
-		{"🪟", parts(100, 100, 100), "🪟 Cl100% Cx100% Ag100%"},
-		{"🍎", parts(7), "🍎 Claude 7%"},
-		{"", parts(54, 12, 45), "Claude 54% Codex 12% Agy 45%"},
-		{"🍎", nil, ""},
+		{"🍎", "Claude 5h 12% · Codex 7d 3%", sysLoad{23.4, 5}, "🍎 Claude 5h 12% · Codex 7d 3% · CPU 23% GPU 5% · 15:04 기준"},
+		{"🪟", "Claude 5h 12%", sysLoad{40, -1}, "🪟 Claude 5h 12% · CPU 40% · 15:04 기준"},
+		{"🪟", "", sysLoad{-1, -1}, "🪟 15:04 기준"},
+		{"", "Codex 7d 3%", sysLoad{1, 2}, "Codex 7d 3% · CPU 1% GPU 2% · 15:04 기준"},
 	} {
-		got := fitStatus(c.mark, c.parts)
-		if got != c.want {
+		if got := topicLine(c.mark, c.usage, c.load, at); got != c.want {
 			t.Errorf("%q, want %q", got, c.want)
-		}
-		if cells(got) > statusWidth {
-			t.Errorf("%q takes %d cells", got, cells(got))
 		}
 	}
 	if hostMark("darwin") != "🍎" || hostMark("windows") != "🪟" || hostMark("plan9") != "" {
 		t.Error("marks")
+	}
+}
+
+// Only the channels this machine answers in get a topic: mention-only
+// channels can be shared with the bot on another machine, and with no
+// channel list it would be every channel the bot sees.
+func TestTopicChannels(t *testing.T) {
+	h := NewHandler(nil, []string{"b", "a"}, []string{"shared"})
+	if got := strings.Join(h.topicChannels(), ","); got != "a,b" {
+		t.Errorf("got %q", got)
+	}
+	if got := NewHandler(nil, nil, []string{"shared"}).topicChannels(); len(got) != 0 {
+		t.Errorf("mention-only: %q", got)
+	}
+	if got := NewHandler(nil, nil, nil).topicChannels(); len(got) != 0 {
+		t.Errorf("no list: %q", got)
+	}
+}
+
+func TestSysLoadReadings(t *testing.T) {
+	top := "Processes: 600 total\nCPU usage: 3.10% user, 6.90% sys, 90.0% idle \nProcesses: 601 total\nCPU usage: 8.73% user, 1.78% sys, 89.48% idle \n"
+	if got := parseTopCPU(top); got < 10.51 || got > 10.53 {
+		t.Errorf("top: %v", got)
+	}
+	if parseTopCPU("nothing") != -1 {
+		t.Error("top without a sample")
+	}
+	ioreg := `"PerformanceStatistics" = {"Renderer Utilization %"=40,"Device Utilization %"=12}
+"PerformanceStatistics" = {"Device Utilization %"=31}`
+	if got := parseIORegGPU(ioreg); got != 31 {
+		t.Errorf("ioreg: %v", got)
+	}
+	if parseIORegGPU("") != -1 {
+		t.Error("ioreg without a GPU")
+	}
+	if got := cpuFromTimes(75, 100, 0); got != 25 {
+		t.Errorf("windows: %v", got)
+	}
+	if cpuFromTimes(0, 0, 0) != -1 {
+		t.Error("windows without time passing")
 	}
 }

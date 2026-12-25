@@ -14,7 +14,7 @@ var helpRows = [][2]string{
 	{"`!cancel`", "Cancel the running request and the queue (`!cancel all`: Codex sub-agents too)"},
 	{"`!compact`", "Compact the current agent's session into a summary, so later requests use fewer tokens"},
 	{"`!status`", "Agent and model, what is running and queued, the last error"},
-	{"`!usage`", "Re-read every agent's usage now (it also shows in the bot status and under replies)"},
+	{"`!usage`", "Re-read every agent's usage now (it also shows in the channel topic and under replies)"},
 	{"`!usage warn on/off`", "Turn the 80/90/95% usage warnings on or off"},
 	{"`!channels`", "List the channels this bot answers in"},
 	{"`!channel add <channel> [mention]`", "Answer in another channel too (`remove` to drop it; no restart)"},

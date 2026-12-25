@@ -73,7 +73,7 @@ How it differs from the Mac:
 
 1. [Discord Developer Portal](https://discord.com/developers/applications) → **New Application**.
 2. **Bot** tab → **Reset Token** → copy the token. Turn on **Message Content Intent**. Leave **Requires OAuth2 Code Grant** off.
-3. **OAuth2** tab → URL Generator → scope **`bot`** → permissions `Send Messages`, `Attach Files`, `Read Message History`, `View Channels`, `Embed Links`, `Add Reactions` (or `Administrator`).
+3. **OAuth2** tab → URL Generator → scope **`bot`** → permissions `Send Messages`, `Attach Files`, `Read Message History`, `View Channels`, `Embed Links`, `Add Reactions`, `Manage Channels` (for the usage in the channel topic; or `Administrator`).
 4. Open the generated URL → pick your server → **Authorize**.
 
 ### 2. Run the wizard
@@ -150,7 +150,7 @@ The reply says why (usage limit, bad model, error), with buttons to switch or ha
 
 ### Usage
 
-Every agent's subscription usage is read every 5 minutes and after replies. It is shown in the bot's Discord status, short enough for the member list (`🍎 Claude 64% Codex 22%`, the fullest window of each; with more agents it tightens to `Claude64% Codex22% Agy45%`, then `Cl64% Cx22% Ag45%`; Agy is Antigravity), in full in every footer, and in `!usage`. Each machine reads its own logins; 🍎 or 🪟 in front of the status says which machine it came from, since one bot run on a Mac and a Windows PC (each answering its own channels) shares a single status. Crossing 80/90/95% warns once with handoff buttons; **Don't ask again** or `!usage warn off` turns that off.
+Every agent's subscription usage is read every 5 minutes and after replies. It is shown in full in every footer, in `!usage`, and in the topic of each channel the bot answers in, rewritten every 6 minutes with how busy the machine is: `🍎 Claude 5h 12% 7d 40% · Codex 7d 3% · CPU 23% GPU 5% · 15:04 기준`. Each machine reads its own logins and writes only its own channels' topics (🍎 Mac, 🪟 Windows), so one bot run on a Mac and a Windows PC keeps them apart; mention-only channels, which may be shared, are left alone. The bot needs the **Manage Channels** permission for this. The bot's Discord status is left empty, since both machines would share it. Crossing 80/90/95% warns once with handoff buttons; **Don't ask again** or `!usage warn off` turns that off.
 
 ### Restarts and updates
 
@@ -165,7 +165,7 @@ Every agent's subscription usage is read every 5 minutes and after replies. It i
 | `!compact` | Have the agent summarize the session and carry on from the summary (fewer tokens per request) |
 | `!cancel` | Stop the running request and the queue (`!cancel all` also stops Codex sub-agents) |
 | `!reset` | Start the channel's conversation over for every agent (the agent/model choice stays) |
-| `!status` | Agent, folder, sessions, usage, queue, last error |
+| `!status` | Machine (🍎/🪟) and its CPU/GPU, agent, folder, sessions, usage, queue, last error |
 | `!usage` | Re-read every agent's usage now; `!usage warn on\|off` |
 | `!channels` | Channels this bot answers in, with their agent and folder |
 | `!language [en\|ko]` | The language of the bot's own messages: English (default) or 한국어. Agents answer in the language you write in |

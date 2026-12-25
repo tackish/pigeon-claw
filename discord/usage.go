@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -41,14 +40,13 @@ const switchButtonPrefix = "switch:"
 const usageWarnOffID = "usagewarn:off"
 
 // usageTracker keeps the latest subscription usage of each agent. It feeds
-// the bot's Discord status and every reply's footer.
+// the channel topics and every reply's footer.
 type usageTracker struct {
 	mu       sync.Mutex
 	warnOff  bool // the user turned the warnings off ("Don't ask again")
 	byAgent  map[string]agentUsage
 	warned   map[string]float64 // warning step last shown per agent
 	inflight map[string]bool
-	presence string // last status text sent, to skip no-op updates
 }
 
 type agentUsage struct {
@@ -159,111 +157,6 @@ func (u *usageTracker) line(first string) string {
 	return strings.Join(parts, " · ")
 }
 
-// statusLine is every agent's usage in the 30-odd characters the member
-// list shows: its short name and its fullest window, first first —
-// "Claude 64% Codex 22% Agy 45%". The footer has the windows and warnings.
-func (u *usageTracker) statusLine(first string) string {
-	return statusForm(u.statusParts(first), 0)
-}
-
-// statusPart is one agent on the status line.
-type statusPart struct {
-	agent string
-	used  float64
-}
-
-// statusParts are the agents with a known usage, first first.
-func (u *usageTracker) statusParts(first string) []statusPart {
-	u.mu.Lock()
-	agents := make([]string, 0, len(u.byAgent))
-	for a := range u.byAgent {
-		agents = append(agents, a)
-	}
-	u.mu.Unlock()
-	sort.Slice(agents, func(i, j int) bool {
-		if (agents[i] == first) != (agents[j] == first) {
-			return agents[i] == first
-		}
-		return agents[i] < agents[j]
-	})
-	var parts []statusPart
-	for _, a := range agents {
-		if formatLimitsShort(u.limitsOf(a)) == "" {
-			continue
-		}
-		parts = append(parts, statusPart{a, u.peak(a)})
-	}
-	return parts
-}
-
-// statusForm writes parts the roomiest way first: 0 "Claude 64% Codex
-// 22%", 1 "Claude64% Codex22%", 2 "Cl64% Cx22%".
-func statusForm(parts []statusPart, form int) string {
-	words := make([]string, len(parts))
-	for i, p := range parts {
-		name, sep := agentCode(p.agent), " "
-		if form >= 1 {
-			sep = ""
-		}
-		if form >= 2 {
-			name = tinyAgentCode(p.agent)
-		}
-		words[i] = fmt.Sprintf("%s%s%.0f%%", name, sep, p.used)
-	}
-	return strings.Join(words, " ")
-}
-
-// tinyAgentCode is an agent's name in two letters, for when the full
-// names don't fit the member list.
-func tinyAgentCode(agent string) string {
-	if c, ok := map[string]string{"claude-cli": "Cl", "codex-cli": "Cx", "antigravity-cli": "Ag"}[agent]; ok {
-		return c
-	}
-	r := []rune(agentCode(agent))
-	return string(r[:min(2, len(r))])
-}
-
-// statusWidth is how much of the member list the bot's status may take,
-// in cells: an emoji takes two. Discord cuts the status at a width, not a
-// number of characters; this stays under what was seen to be cut.
-const statusWidth = 28
-
-// cells is text's width in cells: two for an emoji, one for the rest.
-func cells(text string) int {
-	n := 0
-	for _, r := range text {
-		if r >= 0x2600 {
-			n += 2
-		} else {
-			n++
-		}
-	}
-	return n
-}
-
-// fitStatus is the status with mark in front, in the roomiest form that
-// fits statusWidth; when even the tightest doesn't, the last agents go
-// (the first is the one the bot uses by default).
-func fitStatus(mark string, parts []statusPart) string {
-	with := func(line string) string {
-		if mark == "" {
-			return line
-		}
-		return mark + " " + line
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	for n := len(parts); n > 0; n-- {
-		for form := 0; form <= 2; form++ {
-			if line := with(statusForm(parts[:n], form)); cells(line) <= statusWidth {
-				return line
-			}
-		}
-	}
-	return with(statusForm(parts[:1], 2))
-}
-
 func (u *usageTracker) limitsOf(agent string) []provider.RateLimit {
 	limits, _ := u.get(agent)
 	return limits
@@ -314,58 +207,24 @@ func formatLimitsLong(limits []provider.RateLimit) string {
 	return strings.Join(parts, ", ")
 }
 
-// updatePresence puts every agent's usage in the bot's Discord status.
-func (h *Handler) updatePresence(s *discordgo.Session) {
-	text := h.presenceText()
-	h.usage.mu.Lock()
-	same := text == h.usage.presence
-	h.usage.presence = text
-	h.usage.mu.Unlock()
-	if same || text == "" || s == nil {
-		return
-	}
-	if err := s.UpdateCustomStatus(truncate(text, 128)); err != nil {
-		slog.Warn("failed to update bot status", "error", err)
-	}
-}
-
-// presenceText is the bot's status: which machine read it, then every
-// agent's usage, short ("" if none is known yet).
-func (h *Handler) presenceText() string {
-	return fitStatus(hostMark(runtime.GOOS), h.usage.statusParts(h.router.DefaultAgent()))
-}
-
-// hostMark is the machine's mark in front of the bot's status. One bot can
-// run on two machines, each answering its own channels with its own
-// logins, and the bot has one status: the mark says whose usage it shows.
+// hostMark is the machine's mark in front of its channel topics and
+// !status. One bot can run on two machines, each answering its own
+// channels with its own logins: the mark says which one it is.
 func hostMark(goos string) string {
 	return map[string]string{"darwin": "🍎", "windows": "🪟", "linux": "🐧"}[goos]
 }
 
-// StatusOnConnect is the status to set when the bot (re)connects — the
-// usage when it is known, else the version — and makes the next usage
-// update send it again, since a reconnect clears what was set.
-func (h *Handler) StatusOnConnect() string {
-	h.usage.mu.Lock()
-	h.usage.presence = ""
-	h.usage.mu.Unlock()
-	if text := h.presenceText(); text != "" {
-		return text
-	}
-	if mark := hostMark(runtime.GOOS); mark != "" {
-		return mark + " " + StatusText()
-	}
-	return StatusText()
-}
-
 // WatchUsage keeps every agent's usage current: read at start, then every
-// usagePollInterval, so the status shows it without anyone asking.
+// usagePollInterval, so the channel topics show it without anyone asking.
 func (h *Handler) WatchUsage(s *discordgo.Session, stop <-chan struct{}) {
 	go h.refreshModels() // so the first menu opens at once
 	ticker := time.NewTicker(usagePollInterval)
 	defer ticker.Stop()
-	for {
+	for first := true; ; first = false {
 		h.refreshAllUsage(s)
+		if first {
+			go h.watchTopics(s, stop) // once there is usage to show
+		}
 		select {
 		case <-stop:
 			return
@@ -424,7 +283,6 @@ func (h *Handler) refreshUsage(s *discordgo.Session, agent string) {
 		return
 	}
 	h.usage.record(agent, limits, true)
-	h.updatePresence(s)
 }
 
 // sendSummary posts a reply's footer — what ran, where, and every agent's
@@ -447,7 +305,6 @@ const notifyAfter = 3 * time.Minute
 func (h *Handler) sendSummary(s *discordgo.Session, channelID string, result *router.HandleResult, elapsed time.Duration, delivered bool, notify string, steps []string) {
 	if result.Provider != "" && len(result.Limits) > 0 {
 		h.usage.record(result.Provider, result.Limits, false)
-		h.updatePresence(s)
 	}
 	if _, at := h.usage.get(result.Provider); time.Since(at) > usageRefreshAfter {
 		go h.refreshUsage(s, result.Provider)
@@ -596,7 +453,7 @@ func (h *Handler) usageWarningsOff() bool {
 // config, so a restart keeps it. Returns the reply for the user.
 func (h *Handler) setUsageWarnings(on bool) string {
 	h.SetUsageWarnings(on)
-	value, text := "off", i18n.T("Usage warnings are off. Usage still shows in the status and under replies. `!usage warn on` turns them back on")
+	value, text := "off", i18n.T("Usage warnings are off. Usage still shows in the channel topic and under replies. `!usage warn on` turns them back on")
 	if on {
 		value, text = "on", i18n.T("Usage warnings are on: one each time 80, 90 and 95% are crossed. `!usage warn off` turns them off")
 	}
@@ -656,5 +513,5 @@ func (h *Handler) sendUsage(s *discordgo.Session, channelID string) {
 		return
 	}
 	s.ChannelMessageSend(channelID, i18n.T("**Usage**")+"\n"+lines+
-		"-# "+i18n.T("Also shown in the bot status and under every reply (updated every 5 minutes)."))
+		"-# "+i18n.T("Also shown in the channel topic and under every reply."))
 }

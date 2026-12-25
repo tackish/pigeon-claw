@@ -371,7 +371,6 @@ func (h *Handler) runHandoff(s *discordgo.Session, m *discordgo.MessageCreate) {
 	}
 	if len(res.Limits) > 0 {
 		h.usage.record(res.From, res.Limits, false)
-		h.updatePresence(s)
 	}
 
 	sess := h.router.GetSessions().GetOrCreate(channelID)

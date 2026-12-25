@@ -50,11 +50,6 @@ func shouldAnnounce(prev, cur string, last, now time.Time) bool {
 	return prev != cur || last.IsZero() || now.Sub(last) >= announceQuiet
 }
 
-// StatusText is the bot's Discord status: the running version.
-func StatusText() string {
-	return "pigeon-claw " + versionLabel(update.Current())
-}
-
 // AnnounceStart posts the start notice in the channels the bot answers in
 // (not the mention-only ones, which are shared), and in extra — the channel
 // an !update came from — if that is not one of them.

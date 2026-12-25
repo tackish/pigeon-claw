@@ -1,8 +1,10 @@
 package discord
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -29,8 +31,20 @@ func (h *Handler) sendStatus(s *discordgo.Session, channelID string) {
 		host = "unknown"
 	}
 
+	s.ChannelTyping(channelID)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	load := readSysLoad(ctx)
+	cancel()
+
 	var sb strings.Builder
-	fmt.Fprintf(&sb, "**Status** — `%s` pid %d, v%s\n", host, os.Getpid(), update.Current())
+	mark := hostMark(runtime.GOOS)
+	if mark != "" {
+		mark += " "
+	}
+	fmt.Fprintf(&sb, "**Status** — %s`%s` pid %d, v%s\n", mark, host, os.Getpid(), update.Current())
+	if l := load.String(); l != "" {
+		sb.WriteString("- " + l + "\n")
+	}
 	fmt.Fprintf(&sb, "- Channel: `%s`\n", channelID)
 	agent := h.router.AgentFor(channelID)
 	for _, p := range h.router.GetProviders() {

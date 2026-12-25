@@ -53,6 +53,8 @@ type Handler struct {
 	// Gateway redeliveries are dropped here — see eventDedupe.
 	dedupe *eventDedupe
 
+	topicFailed sync.Map // map[channelID]bool — its topic could not be set
+
 	// Latest subscription usage per agent — see usage.go.
 	usage usageTracker
 	// Sessions last offered in a menu, by "agent|id".
